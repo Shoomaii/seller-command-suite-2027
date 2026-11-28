@@ -1,0 +1,400 @@
+/**
+ * Deterministic 2027 Multi-Channel Reseller & E-Commerce Profit, Fee & 1099-K Tax Engine.
+ * Uses integer-cent arithmetic throughout to prevent floating-point drift in P&L reconciliation.
+ */
+
+export const CHANNELS = {
+  shopify_basic: {
+    id: 'shopify_basic',
+    label: 'Shopify (Basic — 2.9% + $0.30)',
+    pctRate: 0.029,
+    fixedCents: 30,
+    listingCents: 0,
+    feeAppliesToShipping: true,
+  },
+  shopify_grow: {
+    id: 'shopify_grow',
+    label: 'Shopify (Grow — 2.7% + $0.30)',
+    pctRate: 0.027,
+    fixedCents: 30,
+    listingCents: 0,
+    feeAppliesToShipping: true,
+  },
+  etsy: {
+    id: 'etsy',
+    label: 'Etsy (6.5% tx + 3% + $0.25 pay + $0.20 listing)',
+    pctRate: 0.095,
+    fixedCents: 25,
+    listingCents: 20,
+    feeAppliesToShipping: true,
+  },
+  etsy_offsite_15: {
+    id: 'etsy_offsite_15',
+    label: 'Etsy + 15% Offsite Ads (24.5% + $0.45)',
+    pctRate: 0.245,
+    fixedCents: 25,
+    listingCents: 20,
+    feeAppliesToShipping: true,
+  },
+  ebay: {
+    id: 'ebay',
+    label: 'eBay (13.6% FVF + $0.40)',
+    pctRate: 0.136,
+    fixedCents: 40,
+    listingCents: 0,
+    feeAppliesToShipping: true,
+  },
+  amazon_fbm: {
+    id: 'amazon_fbm',
+    label: 'Amazon FBM (15% referral)',
+    pctRate: 0.15,
+    fixedCents: 0,
+    listingCents: 0,
+    feeAppliesToShipping: true,
+  },
+  whatnot: {
+    id: 'whatnot',
+    label: 'Whatnot (8% + 2.9% + $0.30)',
+    pctRate: 0.109,
+    fixedCents: 30,
+    listingCents: 0,
+    feeAppliesToShipping: true,
+  },
+  poshmark: {
+    id: 'poshmark',
+    label: 'Poshmark ($2.95 under $15 / 20% over $15)',
+    pctRate: 0.20,
+    fixedCents: 0,
+    listingCents: 0,
+    feeAppliesToShipping: false,
+    poshmarkRule: true,
+  },
+  stripe_direct: {
+    id: 'stripe_direct',
+    label: 'Direct / Stripe / PayPal (2.9% + $0.30)',
+    pctRate: 0.029,
+    fixedCents: 30,
+    listingCents: 0,
+    feeAppliesToShipping: true,
+  },
+};
+
+export function toCents(val) {
+  if (val === null || val === undefined || val === '') return 0;
+  if (typeof val === 'number') {
+    if (!Number.isFinite(val)) return 0;
+    return Math.round(val * 100);
+  }
+  const cleaned = String(val).replace(/[$,\s]/g, '').replace(/^\((.*)\)$/, '-$1');
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? Math.round(num * 100) : 0;
+}
+
+export function formatMoney(cents) {
+  const sign = cents < 0 ? '-' : '';
+  const abs = Math.abs(cents);
+  return `${sign}$${(abs / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+export function normalizeChannel(raw) {
+  const s = String(raw || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
+  if (CHANNELS[s]) return s;
+  if (s.includes('etsy') && s.includes('offsite')) return 'etsy_offsite_15';
+  if (s.includes('etsy')) return 'etsy';
+  if (s.includes('ebay')) return 'ebay';
+  if (s.includes('amazon')) return 'amazon_fbm';
+  if (s.includes('whatnot')) return 'whatnot';
+  if (s.includes('posh')) return 'poshmark';
+  if (s.includes('shopify') && s.includes('grow')) return 'shopify_grow';
+  if (s.includes('shopify')) return 'shopify_basic';
+  return 'stripe_direct';
+}
+
+export function calculateOrderProfit(order) {
+  const channelId = normalizeChannel(order.channel);
+  const spec = CHANNELS[channelId];
+  const qty = Math.max(1, Math.round(Number(order.qty || 1)) || 1);
+  const saleCents = Math.max(0, toCents(order.salePrice));
+  const shipCollectedCents = Math.max(0, toCents(order.shippingCollected));
+  const cogsCents = Math.max(0, toCents(order.cogs));
+  const shipPaidCents = Math.max(0, toCents(order.shippingPaid));
+  const adSpendCents = Math.max(0, toCents(order.adSpend));
+  const otherCostCents = Math.max(0, toCents(order.otherCosts));
+  const refunded = /^(refund|cancel|void|return)/i.test(String(order.status || ''));
+
+  const grossCollectedCents = saleCents + shipCollectedCents;
+  let platformFeeCents = 0;
+
+  if (order.customFeeOverride !== undefined && order.customFeeOverride !== null && order.customFeeOverride !== '') {
+    platformFeeCents = Math.max(0, toCents(order.customFeeOverride));
+  } else if (!refunded && grossCollectedCents > 0) {
+    if (spec.poshmarkRule) {
+      platformFeeCents = saleCents < 1500 ? 295 : Math.round(saleCents * 0.20);
+    } else {
+      const feeBase = spec.feeAppliesToShipping ? grossCollectedCents : saleCents;
+      platformFeeCents = Math.round(feeBase * spec.pctRate) + spec.fixedCents + (spec.listingCents * qty);
+    }
+  }
+
+  // For refunded orders, gross revenue is excluded from net sales while shipping/ad spend remain expenses unless zeroed
+  const netRevenueCents = refunded ? 0 : grossCollectedCents;
+  const totalExpensesCents = (refunded ? 0 : cogsCents) + platformFeeCents + shipPaidCents + adSpendCents + otherCostCents;
+  const netProfitCents = netRevenueCents - totalExpensesCents;
+  const marginPct = netRevenueCents > 0 ? Number(((netProfitCents / netRevenueCents) * 100).toFixed(2)) : 0;
+  const roiBase = cogsCents + shipPaidCents + adSpendCents + otherCostCents;
+  const roiPct = !refunded && roiBase > 0 ? Number(((netProfitCents / roiBase) * 100).toFixed(2)) : 0;
+
+  const dateStr = String(order.date || '').trim();
+  const monthKey = /^\d{4}-\d{2}/.test(dateStr) ? dateStr.slice(0, 7) : 'Undated';
+
+  return {
+    date: dateStr || 'Undated',
+    month: monthKey,
+    channel: channelId,
+    channelLabel: spec.label,
+    sku: String(order.sku || '').trim(),
+    item: String(order.item || '').trim() || 'Untitled Item',
+    qty,
+    status: refunded ? 'Refunded' : 'Completed',
+    grossCollectedCents,
+    saleCents,
+    shipCollectedCents,
+    cogsCents: refunded ? 0 : cogsCents,
+    platformFeeCents,
+    shipPaidCents,
+    adSpendCents,
+    otherCostCents,
+    netProfitCents,
+    marginPct,
+    roiPct,
+  };
+}
+
+export function parseCsv(text) {
+  const clean = String(text || '').replace(/^\uFEFF/, '');
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < clean.length; i += 1) {
+    const ch = clean[i];
+    if (inQuotes) {
+      if (ch === '"' && clean[i + 1] === '"') {
+        field += '"';
+        i += 1;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(field);
+      field = '';
+    } else if (ch === '\r') {
+      if (clean[i + 1] === '\n') i += 1;
+      row.push(field);
+      if (row.some(c => c.trim() !== '')) rows.push(row);
+      row = [];
+      field = '';
+    } else if (ch === '\n') {
+      row.push(field);
+      if (row.some(c => c.trim() !== '')) rows.push(row);
+      row = [];
+      field = '';
+    } else {
+      field += ch;
+    }
+  }
+  row.push(field);
+  if (row.some(c => c.trim() !== '')) rows.push(row);
+  if (rows.length < 2) return [];
+
+  const headers = rows[0].map(h => h.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_'));
+  const pick = (obj, keys) => {
+    for (const k of keys) {
+      if (obj[k] !== undefined && obj[k] !== '') return obj[k];
+    }
+    return '';
+  };
+
+  return rows.slice(1).map(cols => {
+    const map = {};
+    headers.forEach((h, idx) => { map[h] = (cols[idx] || '').trim(); });
+    return {
+      date: pick(map, ['date', 'order_date', 'sale_date', 'sold_date']),
+      channel: pick(map, ['channel', 'platform', 'marketplace', 'store']),
+      sku: pick(map, ['sku', 'item_id', 'listing_id']),
+      item: pick(map, ['item', 'title', 'product', 'product_name', 'description']),
+      qty: pick(map, ['qty', 'quantity', 'units']) || '1',
+      salePrice: pick(map, ['sale_price', 'price', 'item_price', 'gross_sale', 'subtotal']),
+      shippingCollected: pick(map, ['shipping_collected', 'buyer_shipping', 'shipping_charged']),
+      cogs: pick(map, ['cogs', 'item_cost', 'cost', 'cost_of_goods']),
+      shippingPaid: pick(map, ['shipping_paid', 'label_cost', 'shipping_cost', 'postage']),
+      adSpend: pick(map, ['ad_spend', 'ads', 'promoted_fee', 'marketing']),
+      otherCosts: pick(map, ['other_costs', 'supplies', 'packaging', 'other_expense']),
+      customFeeOverride: pick(map, ['platform_fee', 'fee_override', 'fees']),
+      status: pick(map, ['status', 'order_status']),
+    };
+  });
+}
+
+export function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
+  const rows = orders.map(calculateOrderProfit);
+  const totals = {
+    orderCount: rows.length,
+    completedCount: 0,
+    refundedCount: 0,
+    gross1099kCents: 0,
+    netRevenueCents: 0,
+    cogsCents: 0,
+    platformFeeCents: 0,
+    shipPaidCents: 0,
+    adSpendCents: 0,
+    otherCostCents: 0,
+    netProfitCents: 0,
+  };
+  const byChannel = {};
+  const byMonth = {};
+
+  for (const r of rows) {
+    totals.gross1099kCents += r.grossCollectedCents;
+    if (r.status === 'Refunded') {
+      totals.refundedCount += 1;
+    } else {
+      totals.completedCount += 1;
+      totals.netRevenueCents += r.grossCollectedCents;
+    }
+    totals.cogsCents += r.cogsCents;
+    totals.platformFeeCents += r.platformFeeCents;
+    totals.shipPaidCents += r.shipPaidCents;
+    totals.adSpendCents += r.adSpendCents;
+    totals.otherCostCents += r.otherCostCents;
+    totals.netProfitCents += r.netProfitCents;
+
+    if (!byChannel[r.channel]) {
+      byChannel[r.channel] = {
+        channel: r.channel,
+        label: r.channelLabel,
+        orders: 0,
+        grossCents: 0,
+        feesCents: 0,
+        cogsCents: 0,
+        netProfitCents: 0,
+      };
+    }
+    const ch = byChannel[r.channel];
+    ch.orders += 1;
+    ch.grossCents += r.status === 'Refunded' ? 0 : r.grossCollectedCents;
+    ch.feesCents += r.platformFeeCents;
+    ch.cogsCents += r.cogsCents;
+    ch.netProfitCents += r.netProfitCents;
+
+    if (!byMonth[r.month]) {
+      byMonth[r.month] = {
+        month: r.month,
+        orders: 0,
+        grossCents: 0,
+        expensesCents: 0,
+        netProfitCents: 0,
+      };
+    }
+    const mo = byMonth[r.month];
+    mo.orders += 1;
+    mo.grossCents += r.status === 'Refunded' ? 0 : r.grossCollectedCents;
+    mo.expensesCents += r.cogsCents + r.platformFeeCents + r.shipPaidCents + r.adSpendCents + r.otherCostCents;
+    mo.netProfitCents += r.netProfitCents;
+  }
+
+  const clampedTax = Math.max(0, Math.min(60, Number(taxRatePct) || 0));
+  const estimatedTaxSetAsideCents = totals.netProfitCents > 0
+    ? Math.round(totals.netProfitCents * (clampedTax / 100))
+    : 0;
+  const overallMarginPct = totals.netRevenueCents > 0
+    ? Number(((totals.netProfitCents / totals.netRevenueCents) * 100).toFixed(2))
+    : 0;
+
+  return {
+    rows,
+    totals: {
+      ...totals,
+      overallMarginPct,
+      taxRatePct: clampedTax,
+      estimatedTaxSetAsideCents,
+      afterTaxProfitCents: totals.netProfitCents - estimatedTaxSetAsideCents,
+    },
+    byChannel: Object.values(byChannel).sort((a, b) => b.grossCents - a.grossCents),
+    byMonth: Object.values(byMonth).sort((a, b) => a.month.localeCompare(b.month)),
+  };
+}
+
+export function toAccountantCsv(summary) {
+  const esc = v => {
+    const s = String(v ?? '');
+    const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+    return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  };
+  const header = [
+    'Date', 'Month', 'Channel', 'SKU', 'Item', 'Qty', 'Status',
+    'Sale Price', 'Shipping Collected', 'Gross Collected', 'COGS',
+    'Platform & Payment Fees', 'Shipping Paid', 'Ad Spend', 'Other Costs',
+    'Net Profit', 'Margin %', 'ROI %',
+  ];
+  const lines = [header.join(',')];
+  for (const r of summary.rows) {
+    lines.push([
+      r.date, r.month, r.channel, r.sku, r.item, r.qty, r.status,
+      (r.saleCents / 100).toFixed(2),
+      (r.shipCollectedCents / 100).toFixed(2),
+      (r.grossCollectedCents / 100).toFixed(2),
+      (r.cogsCents / 100).toFixed(2),
+      (r.platformFeeCents / 100).toFixed(2),
+      (r.shipPaidCents / 100).toFixed(2),
+      (r.adSpendCents / 100).toFixed(2),
+      (r.otherCostCents / 100).toFixed(2),
+      (r.netProfitCents / 100).toFixed(2),
+      r.marginPct.toFixed(2),
+      r.roiPct.toFixed(2),
+    ].map(esc).join(','));
+  }
+  return lines.join('\n') + '\n';
+}
+
+export function toScheduleCRunbook(summary) {
+  const t = summary.totals;
+  const lines = [
+    '# 2027 E-Commerce & Reseller Schedule C / 1099-K Tax Prep Summary',
+    '',
+    '> Reference bookkeeping worksheet generated locally in your browser. Confirm final tax filings with a CPA.',
+    '',
+    '## Core P&L & 1099-K Reconciliation',
+    `- **Orders Processed:** ${t.orderCount} (${t.completedCount} completed, ${t.refundedCount} refunded)`,
+    `- **Gross Payments (1099-K Box 1a Reference):** ${formatMoney(t.gross1099kCents)}`,
+    `- **Net Sales Revenue (Excl. Refunds):** ${formatMoney(t.netRevenueCents)}`,
+    `- **Cost of Goods Sold (Schedule C Part III):** ${formatMoney(t.cogsCents)}`,
+    `- **Platform & Payment Processing Fees:** ${formatMoney(t.platformFeeCents)}`,
+    `- **Shipping Labels Paid:** ${formatMoney(t.shipPaidCents)}`,
+    `- **Advertising / Promoted Listings:** ${formatMoney(t.adSpendCents)}`,
+    `- **Packaging & Other Supplies:** ${formatMoney(t.otherCostCents)}`,
+    `- **Net Taxable Business Profit:** ${formatMoney(t.netProfitCents)} (${t.overallMarginPct}% net margin)`,
+    `- **Estimated Quarterly Tax Set-Aside (${t.taxRatePct}%):** ${formatMoney(t.estimatedTaxSetAsideCents)}`,
+    '',
+    '## Channel Breakdown',
+    '| Channel | Orders | Gross Revenue | Platform Fees | COGS | Net Profit |',
+    '|---|---:|---:|---:|---:|---:|',
+    ...summary.byChannel.map(c =>
+      `| ${c.label} | ${c.orders} | ${formatMoney(c.grossCents)} | ${formatMoney(c.feesCents)} | ${formatMoney(c.cogsCents)} | ${formatMoney(c.netProfitCents)} |`
+    ),
+    '',
+    '## Monthly P&L',
+    '| Month | Orders | Gross Revenue | Total Expenses | Net Profit |',
+    '|---|---:|---:|---:|---:|',
+    ...summary.byMonth.map(m =>
+      `| ${m.month} | ${m.orders} | ${formatMoney(m.grossCents)} | ${formatMoney(m.expensesCents)} | ${formatMoney(m.netProfitCents)} |`
+    ),
+    '',
+  ];
+  return lines.join('\n');
+}
