@@ -15,7 +15,7 @@ const filesToCopy = [
   [path.join(rootDir, 'release', '2027-seller-profit-tax-workbench.html'), '01-2027-seller-profit-tax-workbench.html'],
   [path.join(workspace, 'us-import-duty-estimator', 'release', 'us-import-duty-estimator-pro.html'), '02-us-import-duty-estimator-pro.html'],
   [path.join(workspace, 'shopify-redirect-restore-planner', 'release', 'shopify-redirect-restore-planner-pro.html'), '03-shopify-redirect-restore-planner-pro.html'],
-  [path.join(workspace, 'overdue-invoice-chaser', 'public', 'index.html'), '04-overdue-invoice-chaser.html'],
+  [path.join(workspace, 'overdue-invoice-chaser', 'release', 'overdue-invoice-chaser-pro.html'), '04-overdue-invoice-chaser.html'],
 ];
 
 for (const [src, destName] of filesToCopy) {
@@ -66,10 +66,30 @@ const startHereHtml = `<!doctype html>
     <a class="card" href="./03-shopify-redirect-restore-planner-pro.html"><span class="tag">TOOL 3</span><h2>Shopify Redirect Overwrite &amp; Rollback Pro</h2><p>Catch silent URL overwrites, duplicate conflicts, chains &amp; loops before importing Shopify redirects + 1-click rollback CSVs.</p></a>
     <a class="card" href="./04-overdue-invoice-chaser.html"><span class="tag">TOOL 4</span><h2>Overdue-Invoice Chaser &amp; AR Aging Workbench</h2><p>Group unpaid wholesale/client invoices into 4 aging buckets and generate tone-escalating payment reminders in seconds.</p></a>
   </div>
-  <p style="margin-top:22px;font-size:13px;color:#94a3b8;">Starter Excel/Google Sheets CSV templates are inside the <code>templates/</code> folder. Support: jshoomaii@gmail.com</p>
+  <p style="margin-top:22px;font-size:13px;color:#94a3b8;">Starter Excel/Google Sheets CSV templates are inside the <code>templates/</code> folder. License terms in <code>LICENSE.txt</code>. Support: jshoomaii@gmail.com</p>
 </div></body></html>`;
 
 fs.writeFileSync(path.join(stageDir, 'START-HERE.html'), startHereHtml);
+fs.writeFileSync(path.join(stageDir, 'LICENSE.txt'), [
+  '2027 E-Commerce & Reseller All-in-One Command Suite — Commercial Single-Seat / Team License',
+  '===========================================================================================',
+  'Copyright (c) 2026-2027 Shoomaii. All rights reserved.',
+  '',
+  'PERMITTED USE:',
+  '- Install and run all 4 offline HTML workbooks and starter CSV templates on unlimited computers',
+  '  owned by you or your business (including for client bookkeeping and store operations).',
+  '- Export unlimited CSV reports, tax runbooks, redirect plans, and AR trackers.',
+  '',
+  'RESTRICTIONS:',
+  '- You may NOT resell, sublicense, repackage, or publicly redistribute the raw HTML files,',
+  '  templates, or ZIP archive as a standalone product or template.',
+  '',
+  'DISCLAIMER:',
+  '- Software is provided "AS IS" without warranty of any kind. Tax, tariff, and accounting outputs',
+  '  are bookkeeping references; confirm final filings with your CPA or licensed customs broker.',
+  '',
+  'Support: jshoomaii@gmail.com',
+].join('\n') + '\n');
 fs.writeFileSync(path.join(stageDir, 'README.txt'), [
   '2027 E-Commerce & Reseller All-in-One Command Suite (Offline Pro)',
   '=================================================================',
@@ -77,7 +97,7 @@ fs.writeFileSync(path.join(stageDir, 'README.txt'), [
   '2. Double-click START-HERE.html to launch any of the 4 offline browser tools.',
   '3. Use templates/2027-reseller-sales-template.csv in Excel or Google Sheets to log sales, then drop it into Tool #1 for instant P&L and Schedule C tax prep.',
   '',
-  'License: Personal & commercial use for your own stores/clients. Do not resell or redistribute the raw bundle.',
+  'License: See LICENSE.txt (personal & commercial use for your own stores/clients; no resale of raw bundle).',
   'Support: jshoomaii@gmail.com',
 ].join('\n') + '\n');
 

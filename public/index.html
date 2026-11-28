@@ -8,7 +8,7 @@
   :root {
     --bg: #f8fafc; --card: #ffffff; --ink: #0f172a; --muted: #475569;
     --line: #e2e8f0; --accent: #0f766e; --accent-dark: #115e59; --danger: #b91c1c;
-    --ok: #15803d; --navy: #0b1221;
+    --ok: #15803d; --navy: #0b1221; --warn-bg: #fef3c7; --warn-ink: #92400e; --err-bg: #fee2e2;
   }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--ink); line-height: 1.5; }
@@ -20,7 +20,7 @@
   main { padding: 20px 0 48px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px; margin-bottom: 18px; }
   h2 { margin: 0 0 12px; font-size: 17px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
   label { display: block; font-size: 12.5px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
   input, select, textarea { width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; font-family: inherit; }
   textarea { min-height: 120px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
@@ -28,18 +28,23 @@
   .btn { cursor: pointer; border: 1px solid #cbd5e1; background: #fff; color: var(--ink); padding: 8px 14px; border-radius: 8px; font-weight: 600; font-size: 13.5px; text-decoration: none; display: inline-flex; align-items: center; }
   .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   .btn-primary:hover { background: var(--accent-dark); }
+  .btn-upgrade { border-style: dashed; border-color: var(--accent); color: var(--accent-dark); background: #f0fdfa; }
   .btn:disabled { opacity: 0.45; cursor: not-allowed; }
   .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px; margin: 14px 0; }
   .kpi { background: #f1f5f9; border-radius: 10px; padding: 12px; }
   .kpi .k { font-size: 12px; color: var(--muted); }
   .kpi .v { font-size: 20px; font-weight: 700; margin-top: 2px; }
   .pos { color: var(--ok); } .neg { color: var(--danger); }
+  .alert { margin-top: 12px; padding: 10px 12px; border-radius: 8px; font-size: 13.5px; font-weight: 500; }
+  .alert-error { background: var(--err-bg); color: var(--danger); border: 1px solid #fecaca; }
+  .alert-warn { background: var(--warn-bg); color: var(--warn-ink); border: 1px solid #fde68a; }
   .table-wrap { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
   th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
   th { background: #f8fafc; color: var(--muted); font-weight: 600; }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-  .banner { background: linear-gradient(135deg, #0b1221, #134e4a); color: #f8fafc; border-radius: 12px; padding: 18px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; margin-top: 16px; }
+  .banner { background: linear-gradient(135deg, #0b1221, #134e4a); color: #f8fafc; border-radius: 12px; padding: 18px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; margin-top: 16px; transition: box-shadow 0.2s ease; }
+  .banner.highlight { box-shadow: 0 0 0 3px #14b8a6; }
   .banner p { margin: 4px 0 0; font-size: 13.5px; color: #cbd5e1; max-width: 680px; }
   .btn-light { background: #f8fafc; color: #0b1221; border-color: #f8fafc; }
   .muted { color: var(--muted); font-size: 13px; }
@@ -59,18 +64,19 @@
     <h2>1. Instant Single-Item Profit &amp; Margin Check</h2>
     <div class="grid">
       <div><label for="sChannel">Channel</label><select id="sChannel"></select></div>
-      <div><label for="sPrice">Sale Price ($)</label><input id="sPrice" type="number" step="0.01" value="39.00"/></div>
-      <div><label for="sShipIn">Shipping Collected ($)</label><input id="sShipIn" type="number" step="0.01" value="6.00"/></div>
-      <div><label for="sCogs">Item COGS ($)</label><input id="sCogs" type="number" step="0.01" value="11.00"/></div>
-      <div><label for="sShipOut">Shipping Label Paid ($)</label><input id="sShipOut" type="number" step="0.01" value="5.40"/></div>
-      <div><label for="sAds">Ad / Promoted Spend ($)</label><input id="sAds" type="number" step="0.01" value="2.00"/></div>
+      <div><label for="sQty">Qty</label><input id="sQty" type="number" min="1" step="1" value="1"/></div>
+      <div><label for="sPrice">Sale Price ($)</label><input id="sPrice" type="number" min="0" step="0.01" value="39.00"/></div>
+      <div><label for="sShipIn">Shipping Collected ($)</label><input id="sShipIn" type="number" min="0" step="0.01" value="6.00"/></div>
+      <div><label for="sCogs">Item COGS ($)</label><input id="sCogs" type="number" min="0" step="0.01" value="11.00"/></div>
+      <div><label for="sShipOut">Shipping Label Paid ($)</label><input id="sShipOut" type="number" min="0" step="0.01" value="5.40"/></div>
+      <div><label for="sAds">Ad / Promoted Spend ($)</label><input id="sAds" type="number" min="0" step="0.01" value="2.00"/></div>
     </div>
     <div class="kpis" id="singleKpis"></div>
   </section>
 
   <section class="card">
     <h2>2. Full-Year Sales Ledger &amp; 1099-K / Schedule C Reconciler</h2>
-    <p class="muted">Drop or paste your multi-channel sales CSV (Shopify, Etsy, eBay, Amazon, Whatnot, Poshmark). Columns: <code>Date, Channel, SKU, Item, Qty, Sale Price, Shipping Collected, COGS, Shipping Paid, Ad Spend, Status</code>.</p>
+    <p class="muted">Drop or paste your multi-channel sales CSV (Shopify, Etsy, eBay, Amazon, Whatnot, Poshmark). Supports comma or semicolon CSVs and US/EU number formats. Columns: <code>Date, Channel, SKU, Item, Qty, Sale Price, Shipping Collected, COGS, Shipping Paid, Ad Spend, Status</code>.</p>
     <div class="btn-row" style="margin-bottom:10px;">
       <input type="file" id="csvFile" accept=".csv,text/csv" style="max-width:280px;"/>
       <button type="button" class="btn" id="btnSample">Load 2027 Sample Orders</button>
@@ -79,9 +85,11 @@
     <textarea id="csvInput" placeholder="Paste CSV rows here or click Load 2027 Sample Orders..."></textarea>
     <div class="btn-row">
       <button type="button" class="btn btn-primary" id="btnRun">Calculate 2027 P&amp;L &amp; 1099-K Summary</button>
-      <button type="button" class="btn" id="btnExportCsv" disabled>Export CSV (Pro Suite)</button>
-      <button type="button" class="btn" id="btnExportMd" disabled>Export Tax Runbook (Pro Suite)</button>
+      <button type="button" class="btn btn-upgrade" id="btnExportCsv" >Unlock CSV Export (Pro Suite)</button>
+      <button type="button" class="btn btn-upgrade" id="btnExportMd" >Unlock Tax Runbook (Pro Suite)</button>
     </div>
+    <div id="batchError" class="alert alert-error hidden" role="alert"></div>
+    <div id="staleBadge" class="alert alert-warn hidden" role="status">Inputs changed since your last calculation. Click <strong>Calculate 2027 P&amp;L &amp; 1099-K Summary</strong> to refresh results and re-enable exports.</div>
 
     <div id="resultsArea" class="hidden">
       <div id="previewNotice" class="muted" style="margin-top:10px;"></div>
@@ -99,12 +107,12 @@
     </div>
 
     
-    <div class="banner">
+    <div class="banner" id="suiteBanner">
       <div>
         <strong style="font-size:16px;">Get the Full 4-in-1 2027 E-Commerce &amp; Reseller Command Suite ($19 One-Time)</strong>
         <p>Unlocks unlimited CSV rows + 1-click Accountant CSV &amp; Schedule C Tax Runbook exports — PLUS 3 bonus offline apps: <strong>US Import Duty &amp; Landed Cost Estimator</strong>, <strong>Shopify Redirect Restore Planner</strong>, and <strong>Overdue-Invoice Chaser</strong> + Excel/Google Sheets starter templates. Half the price of a single $39 Etsy spreadsheet.</p>
       </div>
-      <a class="btn btn-light" href="mailto:jshoomaii@gmail.com?subject=2027%20E-Commerce%20%26%20Reseller%20Command%20Suite%20(%2419)&body=Hi%2C%20please%20send%20the%20instant%20download%20link%20for%20the%204-in-1%202027%20Seller%20Command%20Suite%20(%2419)." >Get 4-in-1 Suite ($19)</a>
+      <a class="btn btn-light" href="mailto:jshoomaii@gmail.com?subject=2027%20E-Commerce%20%26%20Reseller%20Command%20Suite%20(%2419)&amp;body=Hi%2C%20please%20send%20the%20instant%20download%20link%20for%20the%204-in-1%202027%20Seller%20Command%20Suite%20(%2419)." >Get 4-in-1 Suite ($19)</a>
     </div>
     
   </section>
@@ -200,7 +208,23 @@ function toCents(val) {
     if (!Number.isFinite(val)) return 0;
     return Math.round(val * 100);
   }
-  const cleaned = String(val).replace(/[$,\s]/g, '').replace(/^\((.*)\)$/, '-$1');
+  let cleaned = String(val).trim().replace(/^\((.*)\)$/, '-$1').replace(/[$€£\s]/g, '');
+  if (!cleaned) return 0;
+  const hasComma = cleaned.includes(',');
+  const hasDot = cleaned.includes('.');
+  if (hasComma && hasDot) {
+    if (cleaned.lastIndexOf(',') > cleaned.lastIndexOf('.')) {
+      cleaned = cleaned.replace(/\./g, '').replace(',', '.');
+    } else {
+      cleaned = cleaned.replace(/,/g, '');
+    }
+  } else if (hasComma) {
+    if (/^-?\d+,\d{1,2}$/.test(cleaned)) {
+      cleaned = cleaned.replace(',', '.');
+    } else {
+      cleaned = cleaned.replace(/,/g, '');
+    }
+  }
   const num = Number(cleaned);
   return Number.isFinite(num) ? Math.round(num * 100) : 0;
 }
@@ -212,7 +236,7 @@ function formatMoney(cents) {
 }
 
 function normalizeChannel(raw) {
-  const s = String(raw || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
+  const s = String(raw || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
   if (CHANNELS[s]) return s;
   if (s.includes('etsy') && s.includes('offsite')) return 'etsy_offsite_15';
   if (s.includes('etsy')) return 'etsy';
@@ -225,10 +249,41 @@ function normalizeChannel(raw) {
   return 'stripe_direct';
 }
 
+function isValidYmd(year, month, day) {
+  if (year < 1970 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return dt.getUTCFullYear() === year && dt.getUTCMonth() === month - 1 && dt.getUTCDate() === day;
+}
+
+function extractMonthKey(dateRaw) {
+  const s = String(dateRaw || '').trim();
+  if (!s) return 'Undated';
+  const isoFull = /^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$/.exec(s);
+  if (isoFull) {
+    const [, y, m, d] = isoFull;
+    return isValidYmd(Number(y), Number(m), Number(d)) ? `${y}-${m}` : 'Undated';
+  }
+  const isoMonth = /^(\d{4})-(\d{2})$/.exec(s);
+  if (isoMonth) {
+    const y = Number(isoMonth[1]);
+    const m = Number(isoMonth[2]);
+    return (y >= 1970 && y <= 2100 && m >= 1 && m <= 12) ? `${isoMonth[1]}-${isoMonth[2]}` : 'Undated';
+  }
+  const usFull = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s.*)?$/.exec(s);
+  if (usFull) {
+    const m = Number(usFull[1]);
+    const d = Number(usFull[2]);
+    const y = Number(usFull[3]);
+    return isValidYmd(y, m, d) ? `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}` : 'Undated';
+  }
+  return 'Undated';
+}
+
 function calculateOrderProfit(order) {
   const channelId = normalizeChannel(order.channel);
   const spec = CHANNELS[channelId];
-  const qty = Math.max(1, Math.round(Number(order.qty || 1)) || 1);
+  const rawQty = (order.qty === '' || order.qty === null || order.qty === undefined) ? 1 : Number(order.qty);
+  const qty = Number.isFinite(rawQty) ? Math.min(1_000_000, Math.max(1, Math.round(rawQty))) : 1;
   const saleCents = Math.max(0, toCents(order.salePrice));
   const shipCollectedCents = Math.max(0, toCents(order.shippingCollected));
   const cogsCents = Math.max(0, toCents(order.cogs));
@@ -244,7 +299,7 @@ function calculateOrderProfit(order) {
     platformFeeCents = Math.max(0, toCents(order.customFeeOverride));
   } else if (!refunded && grossCollectedCents > 0) {
     if (spec.poshmarkRule) {
-      platformFeeCents = saleCents < 1500 ? 295 : Math.round(saleCents * 0.20);
+      platformFeeCents = saleCents > 0 ? (saleCents < 1500 ? 295 : Math.round(saleCents * 0.20)) : 0;
     } else {
       const feeBase = spec.feeAppliesToShipping ? grossCollectedCents : saleCents;
       platformFeeCents = Math.round(feeBase * spec.pctRate) + spec.fixedCents + (spec.listingCents * qty);
@@ -255,12 +310,14 @@ function calculateOrderProfit(order) {
   const netRevenueCents = refunded ? 0 : grossCollectedCents;
   const totalExpensesCents = (refunded ? 0 : cogsCents) + platformFeeCents + shipPaidCents + adSpendCents + otherCostCents;
   const netProfitCents = netRevenueCents - totalExpensesCents;
-  const marginPct = netRevenueCents > 0 ? Number(((netProfitCents / netRevenueCents) * 100).toFixed(2)) : 0;
+  const hasMargin = netRevenueCents > 0;
+  const marginPct = hasMargin ? Number(((netProfitCents / netRevenueCents) * 100).toFixed(2)) : 0;
   const roiBase = cogsCents + shipPaidCents + adSpendCents + otherCostCents;
-  const roiPct = !refunded && roiBase > 0 ? Number(((netProfitCents / roiBase) * 100).toFixed(2)) : 0;
+  const hasRoi = !refunded && roiBase > 0;
+  const roiPct = hasRoi ? Number(((netProfitCents / roiBase) * 100).toFixed(2)) : 0;
 
   const dateStr = String(order.date || '').trim();
-  const monthKey = /^\d{4}-\d{2}/.test(dateStr) ? dateStr.slice(0, 7) : 'Undated';
+  const monthKey = extractMonthKey(dateStr);
 
   return {
     date: dateStr || 'Undated',
@@ -282,11 +339,28 @@ function calculateOrderProfit(order) {
     netProfitCents,
     marginPct,
     roiPct,
+    hasMargin,
+    hasRoi,
   };
 }
 
-function parseCsv(text) {
+function detectCsvDelimiter(text) {
+  const firstLine = (text.split(/\r\n|\r|\n/).find(l => l.trim() !== '') || '');
+  let inQ = false;
+  let commas = 0;
+  let semis = 0;
+  for (let i = 0; i < firstLine.length; i += 1) {
+    const ch = firstLine[i];
+    if (ch === '"') inQ = !inQ;
+    else if (!inQ && ch === ',') commas += 1;
+    else if (!inQ && ch === ';') semis += 1;
+  }
+  return (semis > 0 && commas === 0) ? ';' : ',';
+}
+
+function parseCsvWithMeta(text) {
   const clean = String(text || '').replace(/^\uFEFF/, '');
+  const delim = detectCsvDelimiter(clean);
   const rows = [];
   let row = [];
   let field = '';
@@ -303,9 +377,9 @@ function parseCsv(text) {
       } else {
         field += ch;
       }
-    } else if (ch === '"') {
+    } else if (ch === '"' && field === '') {
       inQuotes = true;
-    } else if (ch === ',') {
+    } else if (ch === delim) {
       row.push(field);
       field = '';
     } else if (ch === '\r') {
@@ -323,11 +397,16 @@ function parseCsv(text) {
       field += ch;
     }
   }
+  const unclosedQuote = inQuotes;
   row.push(field);
   if (row.some(c => c.trim() !== '')) rows.push(row);
-  if (rows.length < 2) return [];
+  if (rows.length < 2) {
+    return { orders: [], delimiter: delim, unclosedQuote };
+  }
 
-  const headers = rows[0].map(h => h.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_'));
+  const headers = rows[0].map(h =>
+    h.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+  );
   const pick = (obj, keys) => {
     for (const k of keys) {
       if (obj[k] !== undefined && obj[k] !== '') return obj[k];
@@ -335,7 +414,7 @@ function parseCsv(text) {
     return '';
   };
 
-  return rows.slice(1).map(cols => {
+  const orders = rows.slice(1).map(cols => {
     const map = {};
     headers.forEach((h, idx) => { map[h] = (cols[idx] || '').trim(); });
     return {
@@ -354,6 +433,11 @@ function parseCsv(text) {
       status: pick(map, ['status', 'order_status']),
     };
   });
+  return { orders, delimiter: delim, unclosedQuote };
+}
+
+function parseCsv(text) {
+  return parseCsvWithMeta(text).orders;
 }
 
 function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
@@ -423,7 +507,8 @@ function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
     mo.netProfitCents += r.netProfitCents;
   }
 
-  const clampedTax = Math.max(0, Math.min(60, Number(taxRatePct) || 0));
+  const parsedTax = Number(taxRatePct);
+  const clampedTax = Number.isFinite(parsedTax) ? Math.max(0, Math.min(60, parsedTax)) : 0;
   const estimatedTaxSetAsideCents = totals.netProfitCents > 0
     ? Math.round(totals.netProfitCents * (clampedTax / 100))
     : 0;
@@ -444,76 +529,6 @@ function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
     byMonth: Object.values(byMonth).sort((a, b) => a.month.localeCompare(b.month)),
   };
 }
-
-function toAccountantCsv(summary) {
-  const esc = v => {
-    const s = String(v ?? '');
-    const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
-    return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-  };
-  const header = [
-    'Date', 'Month', 'Channel', 'SKU', 'Item', 'Qty', 'Status',
-    'Sale Price', 'Shipping Collected', 'Gross Collected', 'COGS',
-    'Platform & Payment Fees', 'Shipping Paid', 'Ad Spend', 'Other Costs',
-    'Net Profit', 'Margin %', 'ROI %',
-  ];
-  const lines = [header.join(',')];
-  for (const r of summary.rows) {
-    lines.push([
-      r.date, r.month, r.channel, r.sku, r.item, r.qty, r.status,
-      (r.saleCents / 100).toFixed(2),
-      (r.shipCollectedCents / 100).toFixed(2),
-      (r.grossCollectedCents / 100).toFixed(2),
-      (r.cogsCents / 100).toFixed(2),
-      (r.platformFeeCents / 100).toFixed(2),
-      (r.shipPaidCents / 100).toFixed(2),
-      (r.adSpendCents / 100).toFixed(2),
-      (r.otherCostCents / 100).toFixed(2),
-      (r.netProfitCents / 100).toFixed(2),
-      r.marginPct.toFixed(2),
-      r.roiPct.toFixed(2),
-    ].map(esc).join(','));
-  }
-  return lines.join('\n') + '\n';
-}
-
-function toScheduleCRunbook(summary) {
-  const t = summary.totals;
-  const lines = [
-    '# 2027 E-Commerce & Reseller Schedule C / 1099-K Tax Prep Summary',
-    '',
-    '> Reference bookkeeping worksheet generated locally in your browser. Confirm final tax filings with a CPA.',
-    '',
-    '## Core P&L & 1099-K Reconciliation',
-    `- **Orders Processed:** ${t.orderCount} (${t.completedCount} completed, ${t.refundedCount} refunded)`,
-    `- **Gross Payments (1099-K Box 1a Reference):** ${formatMoney(t.gross1099kCents)}`,
-    `- **Net Sales Revenue (Excl. Refunds):** ${formatMoney(t.netRevenueCents)}`,
-    `- **Cost of Goods Sold (Schedule C Part III):** ${formatMoney(t.cogsCents)}`,
-    `- **Platform & Payment Processing Fees:** ${formatMoney(t.platformFeeCents)}`,
-    `- **Shipping Labels Paid:** ${formatMoney(t.shipPaidCents)}`,
-    `- **Advertising / Promoted Listings:** ${formatMoney(t.adSpendCents)}`,
-    `- **Packaging & Other Supplies:** ${formatMoney(t.otherCostCents)}`,
-    `- **Net Taxable Business Profit:** ${formatMoney(t.netProfitCents)} (${t.overallMarginPct}% net margin)`,
-    `- **Estimated Quarterly Tax Set-Aside (${t.taxRatePct}%):** ${formatMoney(t.estimatedTaxSetAsideCents)}`,
-    '',
-    '## Channel Breakdown',
-    '| Channel | Orders | Gross Revenue | Platform Fees | COGS | Net Profit |',
-    '|---|---:|---:|---:|---:|---:|',
-    ...summary.byChannel.map(c =>
-      `| ${c.label} | ${c.orders} | ${formatMoney(c.grossCents)} | ${formatMoney(c.feesCents)} | ${formatMoney(c.cogsCents)} | ${formatMoney(c.netProfitCents)} |`
-    ),
-    '',
-    '## Monthly P&L',
-    '| Month | Orders | Gross Revenue | Total Expenses | Net Profit |',
-    '|---|---:|---:|---:|---:|',
-    ...summary.byMonth.map(m =>
-      `| ${m.month} | ${m.orders} | ${formatMoney(m.grossCents)} | ${formatMoney(m.expensesCents)} | ${formatMoney(m.netProfitCents)} |`
-    ),
-    '',
-  ];
-  return lines.join('\n');
-}
-
 
 const SAMPLE_CSV = [
   'Date,Channel,SKU,Item,Qty,Sale Price,Shipping Collected,COGS,Shipping Paid,Ad Spend,Status',
@@ -540,28 +555,59 @@ Object.values(CHANNELS).forEach(ch => {
 function updateSingle() {
   const res = calculateOrderProfit({
     channel: sChannel.value,
+    qty: document.getElementById('sQty').value,
     salePrice: document.getElementById('sPrice').value,
     shippingCollected: document.getElementById('sShipIn').value,
     cogs: document.getElementById('sCogs').value,
     shippingPaid: document.getElementById('sShipOut').value,
     adSpend: document.getElementById('sAds').value,
   });
-  const cls = res.netProfitCents >= 0 ? 'pos' : 'neg';
+  const cls = res.netProfitCents > 0 ? 'pos' : (res.netProfitCents < 0 ? 'neg' : '');
   document.getElementById('singleKpis').innerHTML = [
     ['Gross Collected', formatMoney(res.grossCollectedCents), ''],
     ['Platform & Pay Fees', formatMoney(res.platformFeeCents), ''],
     ['Net Profit', formatMoney(res.netProfitCents), cls],
-    ['Net Margin', res.marginPct.toFixed(1) + '%', cls],
-    ['ROI on Spend', res.roiPct.toFixed(1) + '%', cls],
+    ['Net Margin', res.hasMargin ? (res.marginPct.toFixed(1) + '%') : 'N/A', res.hasMargin ? cls : ''],
+    ['ROI on Spend', res.hasRoi ? (res.roiPct.toFixed(1) + '%') : 'N/A', res.hasRoi ? cls : ''],
   ].map(([k, v, c]) => '<div class="kpi"><div class="k">' + k + '</div><div class="v ' + c + '">' + v + '</div></div>').join('');
 }
-['sChannel','sPrice','sShipIn','sCogs','sShipOut','sAds'].forEach(id =>
+['sChannel','sQty','sPrice','sShipIn','sCogs','sShipOut','sAds'].forEach(id =>
   document.getElementById(id).addEventListener('input', updateSingle)
 );
 updateSingle();
 
 let lastSummary = null;
 let shownRows = 200;
+let uploadSeq = 0;
+
+const csvInputEl = document.getElementById('csvInput');
+const taxRateEl = document.getElementById('taxRate');
+const batchErrorEl = document.getElementById('batchError');
+const staleBadgeEl = document.getElementById('staleBadge');
+const resultsAreaEl = document.getElementById('resultsArea');
+const btnExportCsvEl = document.getElementById('btnExportCsv');
+const btnExportMdEl = document.getElementById('btnExportMd');
+
+function showError(msg) {
+  batchErrorEl.textContent = msg;
+  batchErrorEl.classList.remove('hidden');
+}
+
+function clearError() {
+  batchErrorEl.textContent = '';
+  batchErrorEl.classList.add('hidden');
+}
+
+function invalidateResults() {
+  lastSummary = null;
+  if (IS_PRO) {
+    btnExportCsvEl.disabled = true;
+    btnExportMdEl.disabled = true;
+  }
+  if (!resultsAreaEl.classList.contains('hidden')) {
+    staleBadgeEl.classList.remove('hidden');
+  }
+}
 
 function downloadFile(name, content, mime) {
   const blob = new Blob([content], { type: mime });
@@ -576,7 +622,8 @@ function renderLedgerRows() {
   if (!lastSummary) return;
   const rows = lastSummary.rows.slice(0, shownRows);
   document.querySelector('#ledgerTable tbody').innerHTML = rows.map(r => {
-    const cls = r.netProfitCents >= 0 ? 'pos' : 'neg';
+    const cls = r.netProfitCents > 0 ? 'pos' : (r.netProfitCents < 0 ? 'neg' : '');
+    const marginCell = r.hasMargin ? (r.marginPct.toFixed(1) + '%') : 'N/A';
     return '<tr>'
       + '<td>' + escHtml(r.date) + '</td>'
       + '<td>' + escHtml(r.channel) + '</td>'
@@ -586,7 +633,7 @@ function renderLedgerRows() {
       + '<td class="num">' + formatMoney(r.platformFeeCents) + '</td>'
       + '<td class="num">' + formatMoney(r.cogsCents) + '</td>'
       + '<td class="num ' + cls + '">' + formatMoney(r.netProfitCents) + '</td>'
-      + '<td class="num ' + cls + '">' + r.marginPct.toFixed(1) + '%</td>'
+      + '<td class="num ' + (r.hasMargin ? cls : '') + '">' + marginCell + '</td>'
       + '</tr>';
   }).join('');
   const pager = document.getElementById('pagerBar');
@@ -599,26 +646,43 @@ function renderLedgerRows() {
 }
 
 function runBatch() {
-  const rawOrders = parseCsv(document.getElementById('csvInput').value);
-  if (!rawOrders.length) return;
+  clearError();
+  staleBadgeEl.classList.add('hidden');
+  const parsed = parseCsvWithMeta(csvInputEl.value);
+  if (parsed.unclosedQuote) {
+    lastSummary = null;
+    resultsAreaEl.classList.add('hidden');
+    if (IS_PRO) { btnExportCsvEl.disabled = true; btnExportMdEl.disabled = true; }
+    showError('CSV format error: detected an unclosed double-quote ("). Fix the unmatched quote and recalculate.');
+    return;
+  }
+  const rawOrders = parsed.orders;
+  if (!rawOrders.length) {
+    lastSummary = null;
+    resultsAreaEl.classList.add('hidden');
+    if (IS_PRO) { btnExportCsvEl.disabled = true; btnExportMdEl.disabled = true; }
+    showError('No order rows found. Paste a CSV with a header row and at least one data row, or click "Load 2027 Sample Orders".');
+    return;
+  }
   const truncated = !IS_PRO && rawOrders.length > FREE_ROW_LIMIT;
   const activeOrders = truncated ? rawOrders.slice(0, FREE_ROW_LIMIT) : rawOrders;
-  lastSummary = summarizeLedger(activeOrders, { taxRatePct: document.getElementById('taxRate').value });
+  lastSummary = summarizeLedger(activeOrders, { taxRatePct: taxRateEl.value });
   shownRows = 200;
 
-  document.getElementById('resultsArea').classList.remove('hidden');
+  resultsAreaEl.classList.remove('hidden');
   document.getElementById('previewNotice').textContent = truncated
     ? 'Free web preview calculated the first ' + FREE_ROW_LIMIT + ' of ' + rawOrders.length + ' orders. Get the Offline Pro Suite ($19) for unlimited rows & exports.'
-    : 'Calculated ' + rawOrders.length + ' order(s) locally in your browser.';
+    : 'Calculated ' + rawOrders.length + ' order(s) locally in your browser' + (parsed.delimiter === ';' ? ' (semicolon CSV detected).' : '.');
 
   const t = lastSummary.totals;
-  const cls = t.netProfitCents >= 0 ? 'pos' : 'neg';
+  const cls = t.netProfitCents > 0 ? 'pos' : (t.netProfitCents < 0 ? 'neg' : '');
+  const hasOverallMargin = t.netRevenueCents > 0;
   document.getElementById('batchKpis').innerHTML = [
     ['1099-K Gross Payments', formatMoney(t.gross1099kCents), ''],
     ['Platform & Pay Fees', formatMoney(t.platformFeeCents), ''],
     ['Total COGS', formatMoney(t.cogsCents), ''],
     ['Net Business Profit', formatMoney(t.netProfitCents), cls],
-    ['Overall Margin', t.overallMarginPct.toFixed(1) + '%', cls],
+    ['Overall Margin', hasOverallMargin ? (t.overallMarginPct.toFixed(1) + '%') : 'N/A', hasOverallMargin ? cls : ''],
     ['Est. Tax Set-Aside (' + t.taxRatePct + '%)', formatMoney(t.estimatedTaxSetAsideCents), ''],
   ].map(([k, v, c]) => '<div class="kpi"><div class="k">' + k + '</div><div class="v ' + c + '">' + v + '</div></div>').join('');
 
@@ -631,28 +695,55 @@ function runBatch() {
   ).join('');
 
   renderLedgerRows();
-  document.getElementById('btnExportCsv').disabled = !IS_PRO;
-  document.getElementById('btnExportMd').disabled = !IS_PRO;
+  if (IS_PRO) {
+    btnExportCsvEl.disabled = false;
+    btnExportMdEl.disabled = false;
+  }
 }
 
+csvInputEl.addEventListener('input', () => { uploadSeq += 1; invalidateResults(); });
+taxRateEl.addEventListener('input', invalidateResults);
+taxRateEl.addEventListener('change', invalidateResults);
+
 document.getElementById('btnSample').addEventListener('click', () => {
-  document.getElementById('csvInput').value = SAMPLE_CSV;
+  uploadSeq += 1;
+  csvInputEl.value = SAMPLE_CSV;
   runBatch();
 });
 document.getElementById('btnRun').addEventListener('click', runBatch);
 document.getElementById('btnMore').addEventListener('click', () => { shownRows += 200; renderLedgerRows(); });
+
 document.getElementById('csvFile').addEventListener('change', async e => {
-  const f = e.target.files?.[0];
+  const input = e.target;
+  const f = input.files?.[0];
   if (!f) return;
-  document.getElementById('csvInput').value = await f.text();
-  runBatch();
+  const seq = ++uploadSeq;
+  try {
+    const text = await f.text();
+    if (seq !== uploadSeq) return;
+    csvInputEl.value = text;
+    runBatch();
+  } catch (err) {
+    if (seq !== uploadSeq) return;
+    lastSummary = null;
+    resultsAreaEl.classList.add('hidden');
+    if (IS_PRO) { btnExportCsvEl.disabled = true; btnExportMdEl.disabled = true; }
+    showError('Could not read file: ' + (err?.message || 'unknown read error'));
+  } finally {
+    input.value = '';
+  }
 });
-document.getElementById('btnExportCsv').addEventListener('click', () => {
-  if (IS_PRO && lastSummary) downloadFile('2027-accountant-sales-ledger.csv', toAccountantCsv(lastSummary), 'text/csv;charset=utf-8');
-});
-document.getElementById('btnExportMd').addEventListener('click', () => {
-  if (IS_PRO && lastSummary) downloadFile('2027-schedule-c-tax-runbook.md', toScheduleCRunbook(lastSummary), 'text/markdown;charset=utf-8');
-});
+
+
+function scrollToUpgrade() {
+  const banner = document.getElementById('suiteBanner');
+  if (!banner) return;
+  banner.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  banner.classList.add('highlight');
+  setTimeout(() => banner.classList.remove('highlight'), 1400);
+}
+btnExportCsvEl.addEventListener('click', scrollToUpgrade);
+btnExportMdEl.addEventListener('click', scrollToUpgrade);
 </script>
 </body>
 </html>

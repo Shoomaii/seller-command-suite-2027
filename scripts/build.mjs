@@ -4,16 +4,29 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
-const engineSource = fs.readFileSync(path.join(rootDir, 'src', 'engine.mjs'), 'utf8')
-  .replace(/^export\s+/gm, '');
+const rawEngineSource = fs.readFileSync(path.join(rootDir, 'src', 'engine.mjs'), 'utf8')
+  .replace(/^export\s+/gm, '')
+  .replace(/<\/script/gi, '<\\/script');
 
-const CHECKOUT_URL = process.env.SUITE_CHECKOUT_URL
+const proMarkerIdx = rawEngineSource.indexOf('// __PRO_EXPORTS_START__');
+if (proMarkerIdx === -1) {
+  throw new Error('Missing // __PRO_EXPORTS_START__ marker in src/engine.mjs');
+}
+const freeEngineSource = rawEngineSource.slice(0, proMarkerIdx).trim();
+
+const RAW_CHECKOUT_URL = process.env.SUITE_CHECKOUT_URL
   || 'mailto:jshoomaii@gmail.com?subject=2027%20E-Commerce%20%26%20Reseller%20Command%20Suite%20(%2419)&body=Hi%2C%20please%20send%20the%20instant%20download%20link%20for%20the%204-in-1%202027%20Seller%20Command%20Suite%20(%2419).';
+if (!/^(?:https:\/\/|mailto:)[^\s"'<>]+$/i.test(RAW_CHECKOUT_URL)) {
+  throw new Error(`Invalid SUITE_CHECKOUT_URL: ${RAW_CHECKOUT_URL}`);
+}
+const escAttr = s => String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+const CHECKOUT_URL = escAttr(RAW_CHECKOUT_URL);
 
 function renderHtml({ isPro }) {
   const title = isPro
     ? '2027 Multi-Channel Seller Profit, Fee & 1099-K Tax Workbench (Offline Pro)'
     : '2027 Multi-Channel Seller Profit, Fee & 1099-K Tax Workbench — Free Preview';
+  const engineCode = isPro ? rawEngineSource : freeEngineSource;
 
   return `<!doctype html>
 <html lang="en">
@@ -25,7 +38,7 @@ function renderHtml({ isPro }) {
   :root {
     --bg: #f8fafc; --card: #ffffff; --ink: #0f172a; --muted: #475569;
     --line: #e2e8f0; --accent: #0f766e; --accent-dark: #115e59; --danger: #b91c1c;
-    --ok: #15803d; --navy: #0b1221;
+    --ok: #15803d; --navy: #0b1221; --warn-bg: #fef3c7; --warn-ink: #92400e; --err-bg: #fee2e2;
   }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--ink); line-height: 1.5; }
@@ -37,7 +50,7 @@ function renderHtml({ isPro }) {
   main { padding: 20px 0 48px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px; margin-bottom: 18px; }
   h2 { margin: 0 0 12px; font-size: 17px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
   label { display: block; font-size: 12.5px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
   input, select, textarea { width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; font-family: inherit; }
   textarea { min-height: 120px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
@@ -45,18 +58,23 @@ function renderHtml({ isPro }) {
   .btn { cursor: pointer; border: 1px solid #cbd5e1; background: #fff; color: var(--ink); padding: 8px 14px; border-radius: 8px; font-weight: 600; font-size: 13.5px; text-decoration: none; display: inline-flex; align-items: center; }
   .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   .btn-primary:hover { background: var(--accent-dark); }
+  .btn-upgrade { border-style: dashed; border-color: var(--accent); color: var(--accent-dark); background: #f0fdfa; }
   .btn:disabled { opacity: 0.45; cursor: not-allowed; }
   .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px; margin: 14px 0; }
   .kpi { background: #f1f5f9; border-radius: 10px; padding: 12px; }
   .kpi .k { font-size: 12px; color: var(--muted); }
   .kpi .v { font-size: 20px; font-weight: 700; margin-top: 2px; }
   .pos { color: var(--ok); } .neg { color: var(--danger); }
+  .alert { margin-top: 12px; padding: 10px 12px; border-radius: 8px; font-size: 13.5px; font-weight: 500; }
+  .alert-error { background: var(--err-bg); color: var(--danger); border: 1px solid #fecaca; }
+  .alert-warn { background: var(--warn-bg); color: var(--warn-ink); border: 1px solid #fde68a; }
   .table-wrap { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
   th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
   th { background: #f8fafc; color: var(--muted); font-weight: 600; }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-  .banner { background: linear-gradient(135deg, #0b1221, #134e4a); color: #f8fafc; border-radius: 12px; padding: 18px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; margin-top: 16px; }
+  .banner { background: linear-gradient(135deg, #0b1221, #134e4a); color: #f8fafc; border-radius: 12px; padding: 18px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; margin-top: 16px; transition: box-shadow 0.2s ease; }
+  .banner.highlight { box-shadow: 0 0 0 3px #14b8a6; }
   .banner p { margin: 4px 0 0; font-size: 13.5px; color: #cbd5e1; max-width: 680px; }
   .btn-light { background: #f8fafc; color: #0b1221; border-color: #f8fafc; }
   .muted { color: var(--muted); font-size: 13px; }
@@ -76,18 +94,19 @@ function renderHtml({ isPro }) {
     <h2>1. Instant Single-Item Profit &amp; Margin Check</h2>
     <div class="grid">
       <div><label for="sChannel">Channel</label><select id="sChannel"></select></div>
-      <div><label for="sPrice">Sale Price ($)</label><input id="sPrice" type="number" step="0.01" value="39.00"/></div>
-      <div><label for="sShipIn">Shipping Collected ($)</label><input id="sShipIn" type="number" step="0.01" value="6.00"/></div>
-      <div><label for="sCogs">Item COGS ($)</label><input id="sCogs" type="number" step="0.01" value="11.00"/></div>
-      <div><label for="sShipOut">Shipping Label Paid ($)</label><input id="sShipOut" type="number" step="0.01" value="5.40"/></div>
-      <div><label for="sAds">Ad / Promoted Spend ($)</label><input id="sAds" type="number" step="0.01" value="2.00"/></div>
+      <div><label for="sQty">Qty</label><input id="sQty" type="number" min="1" step="1" value="1"/></div>
+      <div><label for="sPrice">Sale Price ($)</label><input id="sPrice" type="number" min="0" step="0.01" value="39.00"/></div>
+      <div><label for="sShipIn">Shipping Collected ($)</label><input id="sShipIn" type="number" min="0" step="0.01" value="6.00"/></div>
+      <div><label for="sCogs">Item COGS ($)</label><input id="sCogs" type="number" min="0" step="0.01" value="11.00"/></div>
+      <div><label for="sShipOut">Shipping Label Paid ($)</label><input id="sShipOut" type="number" min="0" step="0.01" value="5.40"/></div>
+      <div><label for="sAds">Ad / Promoted Spend ($)</label><input id="sAds" type="number" min="0" step="0.01" value="2.00"/></div>
     </div>
     <div class="kpis" id="singleKpis"></div>
   </section>
 
   <section class="card">
     <h2>2. Full-Year Sales Ledger &amp; 1099-K / Schedule C Reconciler</h2>
-    <p class="muted">Drop or paste your multi-channel sales CSV (Shopify, Etsy, eBay, Amazon, Whatnot, Poshmark). Columns: <code>Date, Channel, SKU, Item, Qty, Sale Price, Shipping Collected, COGS, Shipping Paid, Ad Spend, Status</code>.</p>
+    <p class="muted">Drop or paste your multi-channel sales CSV (Shopify, Etsy, eBay, Amazon, Whatnot, Poshmark). Supports comma or semicolon CSVs and US/EU number formats. Columns: <code>Date, Channel, SKU, Item, Qty, Sale Price, Shipping Collected, COGS, Shipping Paid, Ad Spend, Status</code>.</p>
     <div class="btn-row" style="margin-bottom:10px;">
       <input type="file" id="csvFile" accept=".csv,text/csv" style="max-width:280px;"/>
       <button type="button" class="btn" id="btnSample">Load 2027 Sample Orders</button>
@@ -96,9 +115,11 @@ function renderHtml({ isPro }) {
     <textarea id="csvInput" placeholder="Paste CSV rows here or click Load 2027 Sample Orders..."></textarea>
     <div class="btn-row">
       <button type="button" class="btn btn-primary" id="btnRun">Calculate 2027 P&amp;L &amp; 1099-K Summary</button>
-      <button type="button" class="btn" id="btnExportCsv" disabled>${isPro ? 'Download Accountant Ledger CSV' : 'Export CSV (Pro Suite)'}</button>
-      <button type="button" class="btn" id="btnExportMd" disabled>${isPro ? 'Download Schedule C Runbook (.md)' : 'Export Tax Runbook (Pro Suite)'}</button>
+      <button type="button" class="btn ${isPro ? '' : 'btn-upgrade'}" id="btnExportCsv" ${isPro ? 'disabled' : ''}>${isPro ? 'Download Accountant Ledger CSV' : 'Unlock CSV Export (Pro Suite)'}</button>
+      <button type="button" class="btn ${isPro ? '' : 'btn-upgrade'}" id="btnExportMd" ${isPro ? 'disabled' : ''}>${isPro ? 'Download Schedule C Runbook (.md)' : 'Unlock Tax Runbook (Pro Suite)'}</button>
     </div>
+    <div id="batchError" class="alert alert-error hidden" role="alert"></div>
+    <div id="staleBadge" class="alert alert-warn hidden" role="status">Inputs changed since your last calculation. Click <strong>Calculate 2027 P&amp;L &amp; 1099-K Summary</strong> to refresh results and re-enable exports.</div>
 
     <div id="resultsArea" class="hidden">
       <div id="previewNotice" class="muted" style="margin-top:10px;"></div>
@@ -116,12 +137,12 @@ function renderHtml({ isPro }) {
     </div>
 
     ${isPro ? '' : `
-    <div class="banner">
+    <div class="banner" id="suiteBanner">
       <div>
         <strong style="font-size:16px;">Get the Full 4-in-1 2027 E-Commerce &amp; Reseller Command Suite ($19 One-Time)</strong>
         <p>Unlocks unlimited CSV rows + 1-click Accountant CSV &amp; Schedule C Tax Runbook exports — PLUS 3 bonus offline apps: <strong>US Import Duty &amp; Landed Cost Estimator</strong>, <strong>Shopify Redirect Restore Planner</strong>, and <strong>Overdue-Invoice Chaser</strong> + Excel/Google Sheets starter templates. Half the price of a single $39 Etsy spreadsheet.</p>
       </div>
-      <a class="btn btn-light" href="${CHECKOUT_URL}" ${CHECKOUT_URL.startsWith('http') ? 'target="_blank" rel="noopener"' : ''}>Get 4-in-1 Suite ($19)</a>
+      <a class="btn btn-light" href="${CHECKOUT_URL}" ${RAW_CHECKOUT_URL.startsWith('http') ? 'target="_blank" rel="noopener"' : ''}>Get 4-in-1 Suite ($19)</a>
     </div>
     `}
   </section>
@@ -130,7 +151,7 @@ function renderHtml({ isPro }) {
 <script>
 const IS_PRO = ${isPro ? 'true' : 'false'};
 const FREE_ROW_LIMIT = 15;
-${engineSource}
+${engineCode}
 
 const SAMPLE_CSV = [
   'Date,Channel,SKU,Item,Qty,Sale Price,Shipping Collected,COGS,Shipping Paid,Ad Spend,Status',
@@ -157,28 +178,59 @@ Object.values(CHANNELS).forEach(ch => {
 function updateSingle() {
   const res = calculateOrderProfit({
     channel: sChannel.value,
+    qty: document.getElementById('sQty').value,
     salePrice: document.getElementById('sPrice').value,
     shippingCollected: document.getElementById('sShipIn').value,
     cogs: document.getElementById('sCogs').value,
     shippingPaid: document.getElementById('sShipOut').value,
     adSpend: document.getElementById('sAds').value,
   });
-  const cls = res.netProfitCents >= 0 ? 'pos' : 'neg';
+  const cls = res.netProfitCents > 0 ? 'pos' : (res.netProfitCents < 0 ? 'neg' : '');
   document.getElementById('singleKpis').innerHTML = [
     ['Gross Collected', formatMoney(res.grossCollectedCents), ''],
     ['Platform & Pay Fees', formatMoney(res.platformFeeCents), ''],
     ['Net Profit', formatMoney(res.netProfitCents), cls],
-    ['Net Margin', res.marginPct.toFixed(1) + '%', cls],
-    ['ROI on Spend', res.roiPct.toFixed(1) + '%', cls],
+    ['Net Margin', res.hasMargin ? (res.marginPct.toFixed(1) + '%') : 'N/A', res.hasMargin ? cls : ''],
+    ['ROI on Spend', res.hasRoi ? (res.roiPct.toFixed(1) + '%') : 'N/A', res.hasRoi ? cls : ''],
   ].map(([k, v, c]) => '<div class="kpi"><div class="k">' + k + '</div><div class="v ' + c + '">' + v + '</div></div>').join('');
 }
-['sChannel','sPrice','sShipIn','sCogs','sShipOut','sAds'].forEach(id =>
+['sChannel','sQty','sPrice','sShipIn','sCogs','sShipOut','sAds'].forEach(id =>
   document.getElementById(id).addEventListener('input', updateSingle)
 );
 updateSingle();
 
 let lastSummary = null;
 let shownRows = 200;
+let uploadSeq = 0;
+
+const csvInputEl = document.getElementById('csvInput');
+const taxRateEl = document.getElementById('taxRate');
+const batchErrorEl = document.getElementById('batchError');
+const staleBadgeEl = document.getElementById('staleBadge');
+const resultsAreaEl = document.getElementById('resultsArea');
+const btnExportCsvEl = document.getElementById('btnExportCsv');
+const btnExportMdEl = document.getElementById('btnExportMd');
+
+function showError(msg) {
+  batchErrorEl.textContent = msg;
+  batchErrorEl.classList.remove('hidden');
+}
+
+function clearError() {
+  batchErrorEl.textContent = '';
+  batchErrorEl.classList.add('hidden');
+}
+
+function invalidateResults() {
+  lastSummary = null;
+  if (IS_PRO) {
+    btnExportCsvEl.disabled = true;
+    btnExportMdEl.disabled = true;
+  }
+  if (!resultsAreaEl.classList.contains('hidden')) {
+    staleBadgeEl.classList.remove('hidden');
+  }
+}
 
 function downloadFile(name, content, mime) {
   const blob = new Blob([content], { type: mime });
@@ -193,7 +245,8 @@ function renderLedgerRows() {
   if (!lastSummary) return;
   const rows = lastSummary.rows.slice(0, shownRows);
   document.querySelector('#ledgerTable tbody').innerHTML = rows.map(r => {
-    const cls = r.netProfitCents >= 0 ? 'pos' : 'neg';
+    const cls = r.netProfitCents > 0 ? 'pos' : (r.netProfitCents < 0 ? 'neg' : '');
+    const marginCell = r.hasMargin ? (r.marginPct.toFixed(1) + '%') : 'N/A';
     return '<tr>'
       + '<td>' + escHtml(r.date) + '</td>'
       + '<td>' + escHtml(r.channel) + '</td>'
@@ -203,7 +256,7 @@ function renderLedgerRows() {
       + '<td class="num">' + formatMoney(r.platformFeeCents) + '</td>'
       + '<td class="num">' + formatMoney(r.cogsCents) + '</td>'
       + '<td class="num ' + cls + '">' + formatMoney(r.netProfitCents) + '</td>'
-      + '<td class="num ' + cls + '">' + r.marginPct.toFixed(1) + '%</td>'
+      + '<td class="num ' + (r.hasMargin ? cls : '') + '">' + marginCell + '</td>'
       + '</tr>';
   }).join('');
   const pager = document.getElementById('pagerBar');
@@ -216,26 +269,43 @@ function renderLedgerRows() {
 }
 
 function runBatch() {
-  const rawOrders = parseCsv(document.getElementById('csvInput').value);
-  if (!rawOrders.length) return;
+  clearError();
+  staleBadgeEl.classList.add('hidden');
+  const parsed = parseCsvWithMeta(csvInputEl.value);
+  if (parsed.unclosedQuote) {
+    lastSummary = null;
+    resultsAreaEl.classList.add('hidden');
+    if (IS_PRO) { btnExportCsvEl.disabled = true; btnExportMdEl.disabled = true; }
+    showError('CSV format error: detected an unclosed double-quote ("). Fix the unmatched quote and recalculate.');
+    return;
+  }
+  const rawOrders = parsed.orders;
+  if (!rawOrders.length) {
+    lastSummary = null;
+    resultsAreaEl.classList.add('hidden');
+    if (IS_PRO) { btnExportCsvEl.disabled = true; btnExportMdEl.disabled = true; }
+    showError('No order rows found. Paste a CSV with a header row and at least one data row, or click "Load 2027 Sample Orders".');
+    return;
+  }
   const truncated = !IS_PRO && rawOrders.length > FREE_ROW_LIMIT;
   const activeOrders = truncated ? rawOrders.slice(0, FREE_ROW_LIMIT) : rawOrders;
-  lastSummary = summarizeLedger(activeOrders, { taxRatePct: document.getElementById('taxRate').value });
+  lastSummary = summarizeLedger(activeOrders, { taxRatePct: taxRateEl.value });
   shownRows = 200;
 
-  document.getElementById('resultsArea').classList.remove('hidden');
+  resultsAreaEl.classList.remove('hidden');
   document.getElementById('previewNotice').textContent = truncated
     ? 'Free web preview calculated the first ' + FREE_ROW_LIMIT + ' of ' + rawOrders.length + ' orders. Get the Offline Pro Suite ($19) for unlimited rows & exports.'
-    : 'Calculated ' + rawOrders.length + ' order(s) locally in your browser.';
+    : 'Calculated ' + rawOrders.length + ' order(s) locally in your browser' + (parsed.delimiter === ';' ? ' (semicolon CSV detected).' : '.');
 
   const t = lastSummary.totals;
-  const cls = t.netProfitCents >= 0 ? 'pos' : 'neg';
+  const cls = t.netProfitCents > 0 ? 'pos' : (t.netProfitCents < 0 ? 'neg' : '');
+  const hasOverallMargin = t.netRevenueCents > 0;
   document.getElementById('batchKpis').innerHTML = [
     ['1099-K Gross Payments', formatMoney(t.gross1099kCents), ''],
     ['Platform & Pay Fees', formatMoney(t.platformFeeCents), ''],
     ['Total COGS', formatMoney(t.cogsCents), ''],
     ['Net Business Profit', formatMoney(t.netProfitCents), cls],
-    ['Overall Margin', t.overallMarginPct.toFixed(1) + '%', cls],
+    ['Overall Margin', hasOverallMargin ? (t.overallMarginPct.toFixed(1) + '%') : 'N/A', hasOverallMargin ? cls : ''],
     ['Est. Tax Set-Aside (' + t.taxRatePct + '%)', formatMoney(t.estimatedTaxSetAsideCents), ''],
   ].map(([k, v, c]) => '<div class="kpi"><div class="k">' + k + '</div><div class="v ' + c + '">' + v + '</div></div>').join('');
 
@@ -248,28 +318,61 @@ function runBatch() {
   ).join('');
 
   renderLedgerRows();
-  document.getElementById('btnExportCsv').disabled = !IS_PRO;
-  document.getElementById('btnExportMd').disabled = !IS_PRO;
+  if (IS_PRO) {
+    btnExportCsvEl.disabled = false;
+    btnExportMdEl.disabled = false;
+  }
 }
 
+csvInputEl.addEventListener('input', () => { uploadSeq += 1; invalidateResults(); });
+taxRateEl.addEventListener('input', invalidateResults);
+taxRateEl.addEventListener('change', invalidateResults);
+
 document.getElementById('btnSample').addEventListener('click', () => {
-  document.getElementById('csvInput').value = SAMPLE_CSV;
+  uploadSeq += 1;
+  csvInputEl.value = SAMPLE_CSV;
   runBatch();
 });
 document.getElementById('btnRun').addEventListener('click', runBatch);
 document.getElementById('btnMore').addEventListener('click', () => { shownRows += 200; renderLedgerRows(); });
+
 document.getElementById('csvFile').addEventListener('change', async e => {
-  const f = e.target.files?.[0];
+  const input = e.target;
+  const f = input.files?.[0];
   if (!f) return;
-  document.getElementById('csvInput').value = await f.text();
-  runBatch();
+  const seq = ++uploadSeq;
+  try {
+    const text = await f.text();
+    if (seq !== uploadSeq) return;
+    csvInputEl.value = text;
+    runBatch();
+  } catch (err) {
+    if (seq !== uploadSeq) return;
+    lastSummary = null;
+    resultsAreaEl.classList.add('hidden');
+    if (IS_PRO) { btnExportCsvEl.disabled = true; btnExportMdEl.disabled = true; }
+    showError('Could not read file: ' + (err?.message || 'unknown read error'));
+  } finally {
+    input.value = '';
+  }
 });
-document.getElementById('btnExportCsv').addEventListener('click', () => {
-  if (IS_PRO && lastSummary) downloadFile('2027-accountant-sales-ledger.csv', toAccountantCsv(lastSummary), 'text/csv;charset=utf-8');
+
+${isPro ? `
+btnExportCsvEl.addEventListener('click', () => {
+  if (lastSummary) downloadFile('2027-accountant-sales-ledger.csv', toAccountantCsv(lastSummary), 'text/csv;charset=utf-8');
 });
-document.getElementById('btnExportMd').addEventListener('click', () => {
-  if (IS_PRO && lastSummary) downloadFile('2027-schedule-c-tax-runbook.md', toScheduleCRunbook(lastSummary), 'text/markdown;charset=utf-8');
-});
+btnExportMdEl.addEventListener('click', () => {
+  if (lastSummary) downloadFile('2027-schedule-c-tax-runbook.md', toScheduleCRunbook(lastSummary), 'text/markdown;charset=utf-8');
+});` : `
+function scrollToUpgrade() {
+  const banner = document.getElementById('suiteBanner');
+  if (!banner) return;
+  banner.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  banner.classList.add('highlight');
+  setTimeout(() => banner.classList.remove('highlight'), 1400);
+}
+btnExportCsvEl.addEventListener('click', scrollToUpgrade);
+btnExportMdEl.addEventListener('click', scrollToUpgrade);`}
 </script>
 </body>
 </html>`;

@@ -85,7 +85,23 @@ export function toCents(val) {
     if (!Number.isFinite(val)) return 0;
     return Math.round(val * 100);
   }
-  const cleaned = String(val).replace(/[$,\s]/g, '').replace(/^\((.*)\)$/, '-$1');
+  let cleaned = String(val).trim().replace(/^\((.*)\)$/, '-$1').replace(/[$€£\s]/g, '');
+  if (!cleaned) return 0;
+  const hasComma = cleaned.includes(',');
+  const hasDot = cleaned.includes('.');
+  if (hasComma && hasDot) {
+    if (cleaned.lastIndexOf(',') > cleaned.lastIndexOf('.')) {
+      cleaned = cleaned.replace(/\./g, '').replace(',', '.');
+    } else {
+      cleaned = cleaned.replace(/,/g, '');
+    }
+  } else if (hasComma) {
+    if (/^-?\d+,\d{1,2}$/.test(cleaned)) {
+      cleaned = cleaned.replace(',', '.');
+    } else {
+      cleaned = cleaned.replace(/,/g, '');
+    }
+  }
   const num = Number(cleaned);
   return Number.isFinite(num) ? Math.round(num * 100) : 0;
 }
@@ -97,7 +113,7 @@ export function formatMoney(cents) {
 }
 
 export function normalizeChannel(raw) {
-  const s = String(raw || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
+  const s = String(raw || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
   if (CHANNELS[s]) return s;
   if (s.includes('etsy') && s.includes('offsite')) return 'etsy_offsite_15';
   if (s.includes('etsy')) return 'etsy';
@@ -110,10 +126,41 @@ export function normalizeChannel(raw) {
   return 'stripe_direct';
 }
 
+function isValidYmd(year, month, day) {
+  if (year < 1970 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return dt.getUTCFullYear() === year && dt.getUTCMonth() === month - 1 && dt.getUTCDate() === day;
+}
+
+export function extractMonthKey(dateRaw) {
+  const s = String(dateRaw || '').trim();
+  if (!s) return 'Undated';
+  const isoFull = /^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$/.exec(s);
+  if (isoFull) {
+    const [, y, m, d] = isoFull;
+    return isValidYmd(Number(y), Number(m), Number(d)) ? `${y}-${m}` : 'Undated';
+  }
+  const isoMonth = /^(\d{4})-(\d{2})$/.exec(s);
+  if (isoMonth) {
+    const y = Number(isoMonth[1]);
+    const m = Number(isoMonth[2]);
+    return (y >= 1970 && y <= 2100 && m >= 1 && m <= 12) ? `${isoMonth[1]}-${isoMonth[2]}` : 'Undated';
+  }
+  const usFull = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s.*)?$/.exec(s);
+  if (usFull) {
+    const m = Number(usFull[1]);
+    const d = Number(usFull[2]);
+    const y = Number(usFull[3]);
+    return isValidYmd(y, m, d) ? `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}` : 'Undated';
+  }
+  return 'Undated';
+}
+
 export function calculateOrderProfit(order) {
   const channelId = normalizeChannel(order.channel);
   const spec = CHANNELS[channelId];
-  const qty = Math.max(1, Math.round(Number(order.qty || 1)) || 1);
+  const rawQty = (order.qty === '' || order.qty === null || order.qty === undefined) ? 1 : Number(order.qty);
+  const qty = Number.isFinite(rawQty) ? Math.min(1_000_000, Math.max(1, Math.round(rawQty))) : 1;
   const saleCents = Math.max(0, toCents(order.salePrice));
   const shipCollectedCents = Math.max(0, toCents(order.shippingCollected));
   const cogsCents = Math.max(0, toCents(order.cogs));
@@ -129,7 +176,7 @@ export function calculateOrderProfit(order) {
     platformFeeCents = Math.max(0, toCents(order.customFeeOverride));
   } else if (!refunded && grossCollectedCents > 0) {
     if (spec.poshmarkRule) {
-      platformFeeCents = saleCents < 1500 ? 295 : Math.round(saleCents * 0.20);
+      platformFeeCents = saleCents > 0 ? (saleCents < 1500 ? 295 : Math.round(saleCents * 0.20)) : 0;
     } else {
       const feeBase = spec.feeAppliesToShipping ? grossCollectedCents : saleCents;
       platformFeeCents = Math.round(feeBase * spec.pctRate) + spec.fixedCents + (spec.listingCents * qty);
@@ -140,12 +187,14 @@ export function calculateOrderProfit(order) {
   const netRevenueCents = refunded ? 0 : grossCollectedCents;
   const totalExpensesCents = (refunded ? 0 : cogsCents) + platformFeeCents + shipPaidCents + adSpendCents + otherCostCents;
   const netProfitCents = netRevenueCents - totalExpensesCents;
-  const marginPct = netRevenueCents > 0 ? Number(((netProfitCents / netRevenueCents) * 100).toFixed(2)) : 0;
+  const hasMargin = netRevenueCents > 0;
+  const marginPct = hasMargin ? Number(((netProfitCents / netRevenueCents) * 100).toFixed(2)) : 0;
   const roiBase = cogsCents + shipPaidCents + adSpendCents + otherCostCents;
-  const roiPct = !refunded && roiBase > 0 ? Number(((netProfitCents / roiBase) * 100).toFixed(2)) : 0;
+  const hasRoi = !refunded && roiBase > 0;
+  const roiPct = hasRoi ? Number(((netProfitCents / roiBase) * 100).toFixed(2)) : 0;
 
   const dateStr = String(order.date || '').trim();
-  const monthKey = /^\d{4}-\d{2}/.test(dateStr) ? dateStr.slice(0, 7) : 'Undated';
+  const monthKey = extractMonthKey(dateStr);
 
   return {
     date: dateStr || 'Undated',
@@ -167,11 +216,28 @@ export function calculateOrderProfit(order) {
     netProfitCents,
     marginPct,
     roiPct,
+    hasMargin,
+    hasRoi,
   };
 }
 
-export function parseCsv(text) {
+function detectCsvDelimiter(text) {
+  const firstLine = (text.split(/\r\n|\r|\n/).find(l => l.trim() !== '') || '');
+  let inQ = false;
+  let commas = 0;
+  let semis = 0;
+  for (let i = 0; i < firstLine.length; i += 1) {
+    const ch = firstLine[i];
+    if (ch === '"') inQ = !inQ;
+    else if (!inQ && ch === ',') commas += 1;
+    else if (!inQ && ch === ';') semis += 1;
+  }
+  return (semis > 0 && commas === 0) ? ';' : ',';
+}
+
+export function parseCsvWithMeta(text) {
   const clean = String(text || '').replace(/^\uFEFF/, '');
+  const delim = detectCsvDelimiter(clean);
   const rows = [];
   let row = [];
   let field = '';
@@ -188,9 +254,9 @@ export function parseCsv(text) {
       } else {
         field += ch;
       }
-    } else if (ch === '"') {
+    } else if (ch === '"' && field === '') {
       inQuotes = true;
-    } else if (ch === ',') {
+    } else if (ch === delim) {
       row.push(field);
       field = '';
     } else if (ch === '\r') {
@@ -208,11 +274,16 @@ export function parseCsv(text) {
       field += ch;
     }
   }
+  const unclosedQuote = inQuotes;
   row.push(field);
   if (row.some(c => c.trim() !== '')) rows.push(row);
-  if (rows.length < 2) return [];
+  if (rows.length < 2) {
+    return { orders: [], delimiter: delim, unclosedQuote };
+  }
 
-  const headers = rows[0].map(h => h.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_'));
+  const headers = rows[0].map(h =>
+    h.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+  );
   const pick = (obj, keys) => {
     for (const k of keys) {
       if (obj[k] !== undefined && obj[k] !== '') return obj[k];
@@ -220,7 +291,7 @@ export function parseCsv(text) {
     return '';
   };
 
-  return rows.slice(1).map(cols => {
+  const orders = rows.slice(1).map(cols => {
     const map = {};
     headers.forEach((h, idx) => { map[h] = (cols[idx] || '').trim(); });
     return {
@@ -239,6 +310,11 @@ export function parseCsv(text) {
       status: pick(map, ['status', 'order_status']),
     };
   });
+  return { orders, delimiter: delim, unclosedQuote };
+}
+
+export function parseCsv(text) {
+  return parseCsvWithMeta(text).orders;
 }
 
 export function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
@@ -308,7 +384,8 @@ export function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
     mo.netProfitCents += r.netProfitCents;
   }
 
-  const clampedTax = Math.max(0, Math.min(60, Number(taxRatePct) || 0));
+  const parsedTax = Number(taxRatePct);
+  const clampedTax = Number.isFinite(parsedTax) ? Math.max(0, Math.min(60, parsedTax)) : 0;
   const estimatedTaxSetAsideCents = totals.netProfitCents > 0
     ? Math.round(totals.netProfitCents * (clampedTax / 100))
     : 0;
@@ -330,11 +407,15 @@ export function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
   };
 }
 
+// __PRO_EXPORTS_START__
 export function toAccountantCsv(summary) {
   const esc = v => {
     const s = String(v ?? '');
-    const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
-    return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+    const isPlainNumeric = /^-?\d+(?:\.\d+)?$/.test(s);
+    const safe = (!isPlainNumeric && /^[\s\x00-\x1f\u200b-\u200f\ufeff]*[=+\-@]/.test(s))
+      ? `'${s}`
+      : s;
+    return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
   };
   const header = [
     'Date', 'Month', 'Channel', 'SKU', 'Item', 'Qty', 'Status',
