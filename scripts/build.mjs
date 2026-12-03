@@ -142,7 +142,7 @@ function renderHtml({ isPro }) {
     <div class="banner" id="suiteBanner">
       <div>
         <strong style="font-size:16px;">Get the Full 4-in-1 2027 E-Commerce &amp; Reseller Command Suite ($19 One-Time)</strong>
-        <p>Unlocks unlimited CSV rows + 1-click Accountant CSV &amp; Schedule C Tax Runbook exports — PLUS 3 bonus offline apps: <strong>US Import Duty &amp; Landed Cost Estimator</strong>, <strong>Shopify Redirect Restore Planner</strong>, and <strong>Overdue-Invoice Chaser</strong> + Excel/Google Sheets starter templates. Half the price of a single $39 Etsy spreadsheet.</p>
+        <p>Unlocks unlimited CSV rows + 1-click Accountant CSV &amp; Schedule C Tax Runbook exports — PLUS 3 bonus offline apps: <strong>US Import Duty &amp; Landed Cost Estimator</strong>, <strong>Shopify Redirect Restore Planner</strong>, and <strong>Overdue-Invoice Chaser</strong> + starter CSV templates for Excel or Google Sheets. $19 once, no subscription.</p>
       </div>
       ${RAW_CHECKOUT_URL ? `<a class="btn btn-light" href="${CHECKOUT_URL}" ${RAW_CHECKOUT_URL.startsWith('http') ? 'target="_blank" rel="noopener"' : ''}>Get 4-in-1 Suite ($19)</a>` : ''}
     </div>

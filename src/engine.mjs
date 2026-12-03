@@ -46,7 +46,7 @@ export const CHANNELS = {
   },
   amazon_fbm: {
     id: 'amazon_fbm',
-    label: 'Amazon FBM (15% referral)',
+    label: 'Amazon FBM (15% referral, $0.30 min)',
     pctRate: 0.15,
     fixedCents: 0,
     listingCents: 0,
@@ -198,6 +198,9 @@ export function calculateOrderProfit(order) {
     } else if (channelId === 'whatnot') {
       // Whatnot: 8% commission on the item price only (not shipping) + 2.9% + $0.30 processing on the whole order.
       platformFeeCents = Math.round(saleCents * 0.08) + Math.round(grossCollectedCents * 0.029) + 30;
+    } else if (channelId === 'amazon_fbm') {
+      // Amazon referral fee: 15% (most categories) of the total price incl. shipping, with a $0.30 minimum per item.
+      platformFeeCents = Math.max(30 * qty, Math.round(grossCollectedCents * spec.pctRate));
     } else if (channelId === 'etsy_offsite_15') {
       // Etsy standard fees + 15% Offsite Ads fee, which Etsy caps at $100 per order.
       platformFeeCents = Math.round(grossCollectedCents * 0.095) + spec.fixedCents + (spec.listingCents * qty)

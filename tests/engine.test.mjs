@@ -254,3 +254,9 @@ test('public/index.html is a fresh, repeatable build with no personal address ba
   assert.match(pro, /toAccountantCsv/);
   assert.doesNotMatch(before, /function toAccountantCsv/);
 });
+
+test('Amazon referral fee has a $0.30 minimum per item', () => {
+  assert.equal(calculateOrderProfit({ channel: 'amazon', salePrice: '1.50' }).platformFeeCents, 30);
+  assert.equal(calculateOrderProfit({ channel: 'amazon', salePrice: '3.00', qty: 2 }).platformFeeCents, 60);
+  assert.equal(calculateOrderProfit({ channel: 'amazon', salePrice: '40', shippingCollected: '5' }).platformFeeCents, 675);
+});
