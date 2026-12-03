@@ -311,6 +311,7 @@ function runBatch() {
   lastSummary = summarizeLedger(activeOrders, { taxRatePct: taxRateEl.value });
   shownRows = 200;
   showWarnings([
+    ...(parsed.columnWarnings || []),
     ...(parsed.ambiguousDateExample ? ['Dates like ' + parsed.ambiguousDateExample + ' were read as month/day (US). If yours are day/month, switch to YYYY-MM-DD.'] : []),
     ...lastSummary.warnings,
   ]);

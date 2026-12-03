@@ -319,24 +319,60 @@ export function parseCsvWithMeta(text) {
     return '';
   };
 
+  const KEYS = {
+    date: ['date', 'order_date', 'sale_date', 'sold_date', 'created_at', 'paid_at'],
+    channel: ['channel', 'platform', 'marketplace', 'store'],
+    sku: ['sku', 'item_id', 'listing_id'],
+    item: ['item', 'title', 'product', 'product_name', 'description', 'item_title', 'lineitem_name'],
+    qty: ['qty', 'quantity', 'units', 'number_of_items'],
+    // Etsy's sold-orders export calls the item total "Order Value"; Shopify's orders export calls it "Subtotal".
+    salePrice: ['sale_price', 'price', 'item_price', 'gross_sale', 'subtotal', 'order_value', 'item_total', 'items_total', 'sold_for'],
+    shippingCollected: ['shipping_collected', 'buyer_shipping', 'shipping_charged', 'shipping_and_handling', 'shipping'],
+    cogs: ['cogs', 'item_cost', 'cost', 'cost_of_goods'],
+    shippingPaid: ['shipping_paid', 'label_cost', 'shipping_cost', 'postage'],
+    adSpend: ['ad_spend', 'ads', 'promoted_fee', 'marketing'],
+    otherCosts: ['other_costs', 'supplies', 'packaging', 'other_expense'],
+    customFeeOverride: ['platform_fee', 'fee_override', 'fees'],
+    status: ['status', 'order_status', 'financial_status'],
+  };
+  const headerFor = field => {
+    const key = KEYS[field].find(k => headers.includes(k));
+    return key === undefined ? null : { key, original: String(rows[0][headers.indexOf(key)] ?? '').trim() };
+  };
+  // A missing column must never read as a quiet $0 or as the wrong fee table, so say what was (and wasn't) found.
+  const columnWarnings = [];
+  const saleCol = headerFor('salePrice');
+  if (!saleCol) {
+    columnWarnings.push('No sale price column found (looked for Sale Price, Price, Subtotal, Order Value, Item Total, Sold For), so every order counts as $0. Rename the column with what buyers paid for the items to "Sale Price".');
+  } else if (saleCol.key !== 'sale_price') {
+    columnWarnings.push(`Sale Price was read from the "${saleCol.original}" column.`);
+  }
+  const shipCol = headerFor('shippingCollected');
+  if (shipCol && shipCol.key !== 'shipping_collected') {
+    columnWarnings.push(`Shipping the buyer paid was read from the "${shipCol.original}" column.`);
+  }
+  if (!headerFor('channel') && !headerFor('customFeeOverride')) {
+    columnWarnings.push('No Channel column, so every order was charged Direct / Stripe fees (2.9% + $0.30). Add a Channel column (for example etsy, ebay, whatnot) or a Platform Fee column.');
+  }
+
   const orders = rows.slice(1).map((cols, idx) => {
     const map = {};
     headers.forEach((h, idx) => { map[h] = (cols[idx] || '').trim(); });
     return {
       rowNumber: idx + 2,
-      date: pick(map, ['date', 'order_date', 'sale_date', 'sold_date']),
-      channel: pick(map, ['channel', 'platform', 'marketplace', 'store']),
-      sku: pick(map, ['sku', 'item_id', 'listing_id']),
-      item: pick(map, ['item', 'title', 'product', 'product_name', 'description']),
-      qty: pick(map, ['qty', 'quantity', 'units']) || '1',
-      salePrice: pick(map, ['sale_price', 'price', 'item_price', 'gross_sale', 'subtotal']),
-      shippingCollected: pick(map, ['shipping_collected', 'buyer_shipping', 'shipping_charged']),
-      cogs: pick(map, ['cogs', 'item_cost', 'cost', 'cost_of_goods']),
-      shippingPaid: pick(map, ['shipping_paid', 'label_cost', 'shipping_cost', 'postage']),
-      adSpend: pick(map, ['ad_spend', 'ads', 'promoted_fee', 'marketing']),
-      otherCosts: pick(map, ['other_costs', 'supplies', 'packaging', 'other_expense']),
-      customFeeOverride: pick(map, ['platform_fee', 'fee_override', 'fees']),
-      status: pick(map, ['status', 'order_status']),
+      date: pick(map, KEYS.date),
+      channel: pick(map, KEYS.channel),
+      sku: pick(map, KEYS.sku),
+      item: pick(map, KEYS.item),
+      qty: pick(map, KEYS.qty) || '1',
+      salePrice: pick(map, KEYS.salePrice),
+      shippingCollected: pick(map, KEYS.shippingCollected),
+      cogs: pick(map, KEYS.cogs),
+      shippingPaid: pick(map, KEYS.shippingPaid),
+      adSpend: pick(map, KEYS.adSpend),
+      otherCosts: pick(map, KEYS.otherCosts),
+      customFeeOverride: pick(map, KEYS.customFeeOverride),
+      status: pick(map, KEYS.status),
     };
   });
   // dd/mm/yyyy vs mm/dd/yyyy is decided once per file, then dates are rewritten as YYYY-MM-DD.
@@ -348,6 +384,7 @@ export function parseCsvWithMeta(text) {
     orders,
     delimiter: delim,
     unclosedQuote,
+    columnWarnings,
     dateConflict: dateOrder.conflict,
     ambiguousDateExample: dateOrder.conflict ? null : dateOrder.ambiguous,
   };

@@ -260,3 +260,15 @@ test('Amazon referral fee has a $0.30 minimum per item', () => {
   assert.equal(calculateOrderProfit({ channel: 'amazon', salePrice: '3.00', qty: 2 }).platformFeeCents, 60);
   assert.equal(calculateOrderProfit({ channel: 'amazon', salePrice: '40', shippingCollected: '5' }).platformFeeCents, 675);
 });
+
+test('marketplace exports: known columns are mapped, missing price or channel columns are warned about', () => {
+  const etsy = parseCsvWithMeta('Sale Date,Order ID,Number of Items,Order Value,Shipping,Sales Tax,Order Total,Status\n12/01/2026,1,1,25.00,5.00,2.10,32.10,Completed\n');
+  assert.equal(etsy.orders[0].salePrice, '25.00');
+  assert.equal(etsy.orders[0].shippingCollected, '5.00');
+  assert.match(etsy.columnWarnings.join('\n'), /read from the "Order Value" column/);
+  assert.match(etsy.columnWarnings.join('\n'), /No Channel column/);
+  const noPrice = parseCsvWithMeta('Date,Channel,Item,Amount\n2026-11-02,etsy,Jacket,50\n');
+  assert.match(noPrice.columnWarnings.join('\n'), /No sale price column found/);
+  const template = parseCsvWithMeta('Date,Channel,SKU,Item,Qty,Sale Price,Shipping Collected,COGS,Shipping Paid,Ad Spend,Status\n2026-11-02,etsy,A,Jacket,1,50,5,10,4,0,Completed\n');
+  assert.deepEqual(template.columnWarnings, []);
+});
