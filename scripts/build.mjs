@@ -14,9 +14,10 @@ if (proMarkerIdx === -1) {
 }
 const freeEngineSource = rawEngineSource.slice(0, proMarkerIdx).trim();
 
-const RAW_CHECKOUT_URL = process.env.SUITE_CHECKOUT_URL
-  || 'mailto:jshoomaii@gmail.com?subject=2027%20E-Commerce%20%26%20Reseller%20Command%20Suite%20(%2419)&body=Hi%2C%20please%20send%20the%20instant%20download%20link%20for%20the%204-in-1%202027%20Seller%20Command%20Suite%20(%2419).';
-if (!/^(?:https:\/\/|mailto:)[^\s"'<>]+$/i.test(RAW_CHECKOUT_URL)) {
+// The product page URL (Payhip / Gumroad / Etsy). No personal address is baked into the public page:
+// without SUITE_CHECKOUT_URL the upgrade banner shows no buy button.
+const RAW_CHECKOUT_URL = process.env.SUITE_CHECKOUT_URL || '';
+if (RAW_CHECKOUT_URL && !/^(?:https:\/\/|mailto:)[^\s"'<>]+$/i.test(RAW_CHECKOUT_URL)) {
   throw new Error(`Invalid SUITE_CHECKOUT_URL: ${RAW_CHECKOUT_URL}`);
 }
 const escAttr = s => String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -95,9 +96,9 @@ function renderHtml({ isPro }) {
     <div class="grid">
       <div><label for="sChannel">Channel</label><select id="sChannel"></select></div>
       <div><label for="sQty">Qty</label><input id="sQty" type="number" min="1" step="1" value="1"/></div>
-      <div><label for="sPrice">Sale Price ($)</label><input id="sPrice" type="number" min="0" step="0.01" value="39.00"/></div>
+      <div><label for="sPrice">Sale Price, all units ($)</label><input id="sPrice" type="number" min="0" step="0.01" value="39.00"/></div>
       <div><label for="sShipIn">Shipping Collected ($)</label><input id="sShipIn" type="number" min="0" step="0.01" value="6.00"/></div>
-      <div><label for="sCogs">Item COGS ($)</label><input id="sCogs" type="number" min="0" step="0.01" value="11.00"/></div>
+      <div><label for="sCogs">COGS, all units ($)</label><input id="sCogs" type="number" min="0" step="0.01" value="11.00"/></div>
       <div><label for="sShipOut">Shipping Label Paid ($)</label><input id="sShipOut" type="number" min="0" step="0.01" value="5.40"/></div>
       <div><label for="sAds">Ad / Promoted Spend ($)</label><input id="sAds" type="number" min="0" step="0.01" value="2.00"/></div>
     </div>
@@ -106,7 +107,7 @@ function renderHtml({ isPro }) {
 
   <section class="card">
     <h2>2. Full-Year Sales Ledger &amp; 1099-K / Schedule C Reconciler</h2>
-    <p class="muted">Drop or paste your multi-channel sales CSV (Shopify, Etsy, eBay, Amazon, Whatnot, Poshmark). Supports comma or semicolon CSVs and US/EU number formats. Columns: <code>Date, Channel, SKU, Item, Qty, Sale Price, Shipping Collected, COGS, Shipping Paid, Ad Spend, Status</code>.</p>
+    <p class="muted">Drop or paste your multi-channel sales CSV (Shopify, Etsy, eBay, Amazon, Whatnot, Poshmark). Supports comma or semicolon CSVs and US/EU number formats. Columns: <code>Date, Channel, SKU, Item, Qty, Sale Price, Shipping Collected, COGS, Shipping Paid, Ad Spend, Status</code>. Money columns are totals for the row (all units), not per-unit prices. Add a <code>Platform Fee</code> column to use your real fees instead of the built-in estimates.</p>
     <div class="btn-row" style="margin-bottom:10px;">
       <input type="file" id="csvFile" accept=".csv,text/csv" style="max-width:280px;"/>
       <button type="button" class="btn" id="btnSample">Load 2027 Sample Orders</button>
@@ -119,6 +120,7 @@ function renderHtml({ isPro }) {
       <button type="button" class="btn ${isPro ? '' : 'btn-upgrade'}" id="btnExportMd" ${isPro ? 'disabled' : ''}>${isPro ? 'Download Schedule C Runbook (.md)' : 'Unlock Tax Runbook (Pro Suite)'}</button>
     </div>
     <div id="batchError" class="alert alert-error hidden" role="alert"></div>
+    <div id="batchWarn" class="alert alert-warn hidden" role="status"></div>
     <div id="staleBadge" class="alert alert-warn hidden" role="status">Inputs changed since your last calculation. Click <strong>Calculate 2027 P&amp;L &amp; 1099-K Summary</strong> to refresh results and re-enable exports.</div>
 
     <div id="resultsArea" class="hidden">
@@ -142,7 +144,7 @@ function renderHtml({ isPro }) {
         <strong style="font-size:16px;">Get the Full 4-in-1 2027 E-Commerce &amp; Reseller Command Suite ($19 One-Time)</strong>
         <p>Unlocks unlimited CSV rows + 1-click Accountant CSV &amp; Schedule C Tax Runbook exports — PLUS 3 bonus offline apps: <strong>US Import Duty &amp; Landed Cost Estimator</strong>, <strong>Shopify Redirect Restore Planner</strong>, and <strong>Overdue-Invoice Chaser</strong> + Excel/Google Sheets starter templates. Half the price of a single $39 Etsy spreadsheet.</p>
       </div>
-      <a class="btn btn-light" href="${CHECKOUT_URL}" ${RAW_CHECKOUT_URL.startsWith('http') ? 'target="_blank" rel="noopener"' : ''}>Get 4-in-1 Suite ($19)</a>
+      ${RAW_CHECKOUT_URL ? `<a class="btn btn-light" href="${CHECKOUT_URL}" ${RAW_CHECKOUT_URL.startsWith('http') ? 'target="_blank" rel="noopener"' : ''}>Get 4-in-1 Suite ($19)</a>` : ''}
     </div>
     `}
   </section>
@@ -219,6 +221,16 @@ function showError(msg) {
 function clearError() {
   batchErrorEl.textContent = '';
   batchErrorEl.classList.add('hidden');
+  const warnEl = document.getElementById('batchWarn');
+  warnEl.textContent = '';
+  warnEl.classList.add('hidden');
+}
+
+function showWarnings(list) {
+  if (!list.length) return;
+  const warnEl = document.getElementById('batchWarn');
+  warnEl.innerHTML = list.map(escHtml).join('<br>');
+  warnEl.classList.remove('hidden');
 }
 
 function invalidateResults() {
@@ -279,6 +291,13 @@ function runBatch() {
     showError('CSV format error: detected an unclosed double-quote ("). Fix the unmatched quote and recalculate.');
     return;
   }
+  if (parsed.dateConflict) {
+    lastSummary = null;
+    resultsAreaEl.classList.add('hidden');
+    if (IS_PRO) { btnExportCsvEl.disabled = true; btnExportMdEl.disabled = true; }
+    showError('Dates use both day/month (' + parsed.dateConflict[0] + ') and month/day (' + parsed.dateConflict[1] + ') order. Use one order, or YYYY-MM-DD, for every date.');
+    return;
+  }
   const rawOrders = parsed.orders;
   if (!rawOrders.length) {
     lastSummary = null;
@@ -291,6 +310,10 @@ function runBatch() {
   const activeOrders = truncated ? rawOrders.slice(0, FREE_ROW_LIMIT) : rawOrders;
   lastSummary = summarizeLedger(activeOrders, { taxRatePct: taxRateEl.value });
   shownRows = 200;
+  showWarnings([
+    ...(parsed.ambiguousDateExample ? ['Dates like ' + parsed.ambiguousDateExample + ' were read as month/day (US). If yours are day/month, switch to YYYY-MM-DD.'] : []),
+    ...lastSummary.warnings,
+  ]);
 
   resultsAreaEl.classList.remove('hidden');
   document.getElementById('previewNotice').textContent = truncated

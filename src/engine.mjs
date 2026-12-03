@@ -30,7 +30,7 @@ export const CHANNELS = {
   },
   etsy_offsite_15: {
     id: 'etsy_offsite_15',
-    label: 'Etsy + 15% Offsite Ads (24.5% + $0.45)',
+    label: 'Etsy + 15% Offsite Ads (fee capped at $100/order)',
     pctRate: 0.245,
     fixedCents: 25,
     listingCents: 20,
@@ -38,7 +38,7 @@ export const CHANNELS = {
   },
   ebay: {
     id: 'ebay',
-    label: 'eBay (13.6% FVF + $0.40)',
+    label: 'eBay (13.6% FVF + $0.40; $0.30 if order ≤ $10)',
     pctRate: 0.136,
     fixedCents: 40,
     listingCents: 0,
@@ -54,7 +54,7 @@ export const CHANNELS = {
   },
   whatnot: {
     id: 'whatnot',
-    label: 'Whatnot (8% + 2.9% + $0.30)',
+    label: 'Whatnot (8% of item + 2.9% + $0.30 of order)',
     pctRate: 0.109,
     fixedCents: 30,
     listingCents: 0,
@@ -79,10 +79,11 @@ export const CHANNELS = {
   },
 };
 
-export function toCents(val) {
+/** Like toCents, but returns NaN (instead of 0) for a non-empty value that isn't a number. */
+export function parseMoneyCents(val) {
   if (val === null || val === undefined || val === '') return 0;
   if (typeof val === 'number') {
-    if (!Number.isFinite(val)) return 0;
+    if (!Number.isFinite(val)) return NaN;
     return Math.round(val * 100);
   }
   let cleaned = String(val).trim().replace(/^\((.*)\)$/, '-$1').replace(/[$€£\s]/g, '');
@@ -103,13 +104,26 @@ export function toCents(val) {
     }
   }
   const num = Number(cleaned);
-  return Number.isFinite(num) ? Math.round(num * 100) : 0;
+  return Number.isFinite(num) ? Math.round(num * 100) : NaN;
+}
+
+export function toCents(val) {
+  const cents = parseMoneyCents(val);
+  return Number.isFinite(cents) ? cents : 0;
 }
 
 export function formatMoney(cents) {
   const sign = cents < 0 ? '-' : '';
   const abs = Math.abs(cents);
   return `${sign}$${(abs / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+const DIRECT_CHANNEL_NAMES = new Set(['', 'stripe', 'paypal', 'direct', 'website', 'own_site', 'square', 'cash', 'venmo', 'in_person']);
+
+/** True when a channel name maps to a known fee table rather than silently falling back to Direct / Stripe. */
+export function isKnownChannel(raw) {
+  const s = String(raw || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  return normalizeChannel(raw) !== 'stripe_direct' || DIRECT_CHANNEL_NAMES.has(s) || s.includes('stripe') || s.includes('paypal');
 }
 
 export function normalizeChannel(raw) {
@@ -177,6 +191,17 @@ export function calculateOrderProfit(order) {
   } else if (!refunded && grossCollectedCents > 0) {
     if (spec.poshmarkRule) {
       platformFeeCents = saleCents > 0 ? (saleCents < 1500 ? 295 : Math.round(saleCents * 0.20)) : 0;
+    } else if (channelId === 'ebay') {
+      // eBay "most categories": 13.6% of the total sale up to $7,500, 2.35% above; $0.30 per order at $10 or less, else $0.40.
+      platformFeeCents = Math.round(Math.min(grossCollectedCents, 750000) * 0.136 + Math.max(0, grossCollectedCents - 750000) * 0.0235)
+        + (grossCollectedCents <= 1000 ? 30 : 40);
+    } else if (channelId === 'whatnot') {
+      // Whatnot: 8% commission on the item price only (not shipping) + 2.9% + $0.30 processing on the whole order.
+      platformFeeCents = Math.round(saleCents * 0.08) + Math.round(grossCollectedCents * 0.029) + 30;
+    } else if (channelId === 'etsy_offsite_15') {
+      // Etsy standard fees + 15% Offsite Ads fee, which Etsy caps at $100 per order.
+      platformFeeCents = Math.round(grossCollectedCents * 0.095) + spec.fixedCents + (spec.listingCents * qty)
+        + Math.min(10000, Math.round(grossCollectedCents * 0.15));
     } else {
       const feeBase = spec.feeAppliesToShipping ? grossCollectedCents : saleCents;
       platformFeeCents = Math.round(feeBase * spec.pctRate) + spec.fixedCents + (spec.listingCents * qty);
@@ -291,10 +316,11 @@ export function parseCsvWithMeta(text) {
     return '';
   };
 
-  const orders = rows.slice(1).map(cols => {
+  const orders = rows.slice(1).map((cols, idx) => {
     const map = {};
     headers.forEach((h, idx) => { map[h] = (cols[idx] || '').trim(); });
     return {
+      rowNumber: idx + 2,
       date: pick(map, ['date', 'order_date', 'sale_date', 'sold_date']),
       channel: pick(map, ['channel', 'platform', 'marketplace', 'store']),
       sku: pick(map, ['sku', 'item_id', 'listing_id']),
@@ -310,7 +336,47 @@ export function parseCsvWithMeta(text) {
       status: pick(map, ['status', 'order_status']),
     };
   });
-  return { orders, delimiter: delim, unclosedQuote };
+  // dd/mm/yyyy vs mm/dd/yyyy is decided once per file, then dates are rewritten as YYYY-MM-DD.
+  const dateOrder = detectSlashDateOrder(orders.map(o => o.date));
+  if (!dateOrder.conflict) {
+    for (const o of orders) o.date = normalizeSlashDate(o.date, dateOrder.dayFirst);
+  }
+  return {
+    orders,
+    delimiter: delim,
+    unclosedQuote,
+    dateConflict: dateOrder.conflict,
+    ambiguousDateExample: dateOrder.conflict ? null : dateOrder.ambiguous,
+  };
+}
+
+const SLASH_DATE_RE = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(\s.*)?$/;
+
+export function detectSlashDateOrder(values) {
+  let dayFirst = null;
+  let monthFirst = null;
+  let ambiguous = null;
+  for (const v of values) {
+    const m = SLASH_DATE_RE.exec(String(v || '').trim());
+    if (!m) continue;
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (a > 12 && b <= 12) dayFirst ??= m[0];
+    else if (b > 12 && a <= 12) monthFirst ??= m[0];
+    else if (a <= 12 && b <= 12 && a !== b) ambiguous ??= m[0];
+  }
+  if (dayFirst && monthFirst) return { dayFirst: false, conflict: [dayFirst, monthFirst], ambiguous: null };
+  return { dayFirst: Boolean(dayFirst), conflict: null, ambiguous: dayFirst || monthFirst ? null : ambiguous };
+}
+
+function normalizeSlashDate(value, dayFirst) {
+  const m = SLASH_DATE_RE.exec(String(value || '').trim());
+  if (!m) return value;
+  const month = Number(dayFirst ? m[2] : m[1]);
+  const day = Number(dayFirst ? m[1] : m[2]);
+  const year = Number(m[3]);
+  if (!isValidYmd(year, month, day)) return value;
+  return `${m[3]}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
 export function parseCsv(text) {
@@ -334,6 +400,28 @@ export function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
   };
   const byChannel = {};
   const byMonth = {};
+
+  // Values that would otherwise turn into $0.00 or a wrong fee table without anyone noticing.
+  const moneyFields = [['salePrice', 'Sale Price'], ['shippingCollected', 'Shipping Collected'], ['cogs', 'COGS'], ['shippingPaid', 'Shipping Paid'], ['adSpend', 'Ad Spend'], ['otherCosts', 'Other Costs'], ['customFeeOverride', 'Platform Fee']];
+  const badMoney = [];
+  const unknownChannels = new Map();
+  orders.forEach((o, i) => {
+    const where = o.rowNumber ? `line ${o.rowNumber}` : `row ${i + 1}`;
+    for (const [key, label] of moneyFields) {
+      if (!Number.isFinite(parseMoneyCents(o[key]))) badMoney.push(`${where} ${label} "${o[key]}"`);
+    }
+    if (!isKnownChannel(o.channel)) {
+      const name = String(o.channel).trim();
+      unknownChannels.set(name, (unknownChannels.get(name) || 0) + 1);
+    }
+  });
+  const warnings = [];
+  if (badMoney.length) {
+    warnings.push(`${badMoney.length} money value${badMoney.length === 1 ? '' : 's'} could not be read and counted as $0.00: ${badMoney.slice(0, 5).join('; ')}${badMoney.length > 5 ? '; ...' : ''}.`);
+  }
+  if (unknownChannels.size) {
+    warnings.push(`Channel${unknownChannels.size === 1 ? '' : 's'} ${[...unknownChannels.entries()].map(([n, c]) => `"${n}" (${c})`).join(', ')} ${unknownChannels.size === 1 ? 'has' : 'have'} no fee table, so ${unknownChannels.size === 1 ? 'it was' : 'they were'} charged Direct / Stripe fees (2.9% + $0.30). Add a Platform Fee column with the real fee to override.`);
+  }
 
   for (const r of rows) {
     totals.gross1099kCents += r.grossCollectedCents;
@@ -404,6 +492,7 @@ export function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
     },
     byChannel: Object.values(byChannel).sort((a, b) => b.grossCents - a.grossCents),
     byMonth: Object.values(byMonth).sort((a, b) => a.month.localeCompare(b.month)),
+    warnings,
   };
 }
 

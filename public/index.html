@@ -65,9 +65,9 @@
     <div class="grid">
       <div><label for="sChannel">Channel</label><select id="sChannel"></select></div>
       <div><label for="sQty">Qty</label><input id="sQty" type="number" min="1" step="1" value="1"/></div>
-      <div><label for="sPrice">Sale Price ($)</label><input id="sPrice" type="number" min="0" step="0.01" value="39.00"/></div>
+      <div><label for="sPrice">Sale Price, all units ($)</label><input id="sPrice" type="number" min="0" step="0.01" value="39.00"/></div>
       <div><label for="sShipIn">Shipping Collected ($)</label><input id="sShipIn" type="number" min="0" step="0.01" value="6.00"/></div>
-      <div><label for="sCogs">Item COGS ($)</label><input id="sCogs" type="number" min="0" step="0.01" value="11.00"/></div>
+      <div><label for="sCogs">COGS, all units ($)</label><input id="sCogs" type="number" min="0" step="0.01" value="11.00"/></div>
       <div><label for="sShipOut">Shipping Label Paid ($)</label><input id="sShipOut" type="number" min="0" step="0.01" value="5.40"/></div>
       <div><label for="sAds">Ad / Promoted Spend ($)</label><input id="sAds" type="number" min="0" step="0.01" value="2.00"/></div>
     </div>
@@ -76,7 +76,7 @@
 
   <section class="card">
     <h2>2. Full-Year Sales Ledger &amp; 1099-K / Schedule C Reconciler</h2>
-    <p class="muted">Drop or paste your multi-channel sales CSV (Shopify, Etsy, eBay, Amazon, Whatnot, Poshmark). Supports comma or semicolon CSVs and US/EU number formats. Columns: <code>Date, Channel, SKU, Item, Qty, Sale Price, Shipping Collected, COGS, Shipping Paid, Ad Spend, Status</code>.</p>
+    <p class="muted">Drop or paste your multi-channel sales CSV (Shopify, Etsy, eBay, Amazon, Whatnot, Poshmark). Supports comma or semicolon CSVs and US/EU number formats. Columns: <code>Date, Channel, SKU, Item, Qty, Sale Price, Shipping Collected, COGS, Shipping Paid, Ad Spend, Status</code>. Money columns are totals for the row (all units), not per-unit prices. Add a <code>Platform Fee</code> column to use your real fees instead of the built-in estimates.</p>
     <div class="btn-row" style="margin-bottom:10px;">
       <input type="file" id="csvFile" accept=".csv,text/csv" style="max-width:280px;"/>
       <button type="button" class="btn" id="btnSample">Load 2027 Sample Orders</button>
@@ -89,6 +89,7 @@
       <button type="button" class="btn btn-upgrade" id="btnExportMd" >Unlock Tax Runbook (Pro Suite)</button>
     </div>
     <div id="batchError" class="alert alert-error hidden" role="alert"></div>
+    <div id="batchWarn" class="alert alert-warn hidden" role="status"></div>
     <div id="staleBadge" class="alert alert-warn hidden" role="status">Inputs changed since your last calculation. Click <strong>Calculate 2027 P&amp;L &amp; 1099-K Summary</strong> to refresh results and re-enable exports.</div>
 
     <div id="resultsArea" class="hidden">
@@ -112,7 +113,7 @@
         <strong style="font-size:16px;">Get the Full 4-in-1 2027 E-Commerce &amp; Reseller Command Suite ($19 One-Time)</strong>
         <p>Unlocks unlimited CSV rows + 1-click Accountant CSV &amp; Schedule C Tax Runbook exports — PLUS 3 bonus offline apps: <strong>US Import Duty &amp; Landed Cost Estimator</strong>, <strong>Shopify Redirect Restore Planner</strong>, and <strong>Overdue-Invoice Chaser</strong> + Excel/Google Sheets starter templates. Half the price of a single $39 Etsy spreadsheet.</p>
       </div>
-      <a class="btn btn-light" href="mailto:jshoomaii@gmail.com?subject=2027%20E-Commerce%20%26%20Reseller%20Command%20Suite%20(%2419)&amp;body=Hi%2C%20please%20send%20the%20instant%20download%20link%20for%20the%204-in-1%202027%20Seller%20Command%20Suite%20(%2419)." >Get 4-in-1 Suite ($19)</a>
+      
     </div>
     
   </section>
@@ -153,7 +154,7 @@ const CHANNELS = {
   },
   etsy_offsite_15: {
     id: 'etsy_offsite_15',
-    label: 'Etsy + 15% Offsite Ads (24.5% + $0.45)',
+    label: 'Etsy + 15% Offsite Ads (fee capped at $100/order)',
     pctRate: 0.245,
     fixedCents: 25,
     listingCents: 20,
@@ -161,7 +162,7 @@ const CHANNELS = {
   },
   ebay: {
     id: 'ebay',
-    label: 'eBay (13.6% FVF + $0.40)',
+    label: 'eBay (13.6% FVF + $0.40; $0.30 if order ≤ $10)',
     pctRate: 0.136,
     fixedCents: 40,
     listingCents: 0,
@@ -177,7 +178,7 @@ const CHANNELS = {
   },
   whatnot: {
     id: 'whatnot',
-    label: 'Whatnot (8% + 2.9% + $0.30)',
+    label: 'Whatnot (8% of item + 2.9% + $0.30 of order)',
     pctRate: 0.109,
     fixedCents: 30,
     listingCents: 0,
@@ -202,10 +203,11 @@ const CHANNELS = {
   },
 };
 
-function toCents(val) {
+/** Like toCents, but returns NaN (instead of 0) for a non-empty value that isn't a number. */
+function parseMoneyCents(val) {
   if (val === null || val === undefined || val === '') return 0;
   if (typeof val === 'number') {
-    if (!Number.isFinite(val)) return 0;
+    if (!Number.isFinite(val)) return NaN;
     return Math.round(val * 100);
   }
   let cleaned = String(val).trim().replace(/^\((.*)\)$/, '-$1').replace(/[$€£\s]/g, '');
@@ -226,13 +228,26 @@ function toCents(val) {
     }
   }
   const num = Number(cleaned);
-  return Number.isFinite(num) ? Math.round(num * 100) : 0;
+  return Number.isFinite(num) ? Math.round(num * 100) : NaN;
+}
+
+function toCents(val) {
+  const cents = parseMoneyCents(val);
+  return Number.isFinite(cents) ? cents : 0;
 }
 
 function formatMoney(cents) {
   const sign = cents < 0 ? '-' : '';
   const abs = Math.abs(cents);
   return `${sign}$${(abs / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+const DIRECT_CHANNEL_NAMES = new Set(['', 'stripe', 'paypal', 'direct', 'website', 'own_site', 'square', 'cash', 'venmo', 'in_person']);
+
+/** True when a channel name maps to a known fee table rather than silently falling back to Direct / Stripe. */
+function isKnownChannel(raw) {
+  const s = String(raw || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  return normalizeChannel(raw) !== 'stripe_direct' || DIRECT_CHANNEL_NAMES.has(s) || s.includes('stripe') || s.includes('paypal');
 }
 
 function normalizeChannel(raw) {
@@ -300,6 +315,17 @@ function calculateOrderProfit(order) {
   } else if (!refunded && grossCollectedCents > 0) {
     if (spec.poshmarkRule) {
       platformFeeCents = saleCents > 0 ? (saleCents < 1500 ? 295 : Math.round(saleCents * 0.20)) : 0;
+    } else if (channelId === 'ebay') {
+      // eBay "most categories": 13.6% of the total sale up to $7,500, 2.35% above; $0.30 per order at $10 or less, else $0.40.
+      platformFeeCents = Math.round(Math.min(grossCollectedCents, 750000) * 0.136 + Math.max(0, grossCollectedCents - 750000) * 0.0235)
+        + (grossCollectedCents <= 1000 ? 30 : 40);
+    } else if (channelId === 'whatnot') {
+      // Whatnot: 8% commission on the item price only (not shipping) + 2.9% + $0.30 processing on the whole order.
+      platformFeeCents = Math.round(saleCents * 0.08) + Math.round(grossCollectedCents * 0.029) + 30;
+    } else if (channelId === 'etsy_offsite_15') {
+      // Etsy standard fees + 15% Offsite Ads fee, which Etsy caps at $100 per order.
+      platformFeeCents = Math.round(grossCollectedCents * 0.095) + spec.fixedCents + (spec.listingCents * qty)
+        + Math.min(10000, Math.round(grossCollectedCents * 0.15));
     } else {
       const feeBase = spec.feeAppliesToShipping ? grossCollectedCents : saleCents;
       platformFeeCents = Math.round(feeBase * spec.pctRate) + spec.fixedCents + (spec.listingCents * qty);
@@ -414,10 +440,11 @@ function parseCsvWithMeta(text) {
     return '';
   };
 
-  const orders = rows.slice(1).map(cols => {
+  const orders = rows.slice(1).map((cols, idx) => {
     const map = {};
     headers.forEach((h, idx) => { map[h] = (cols[idx] || '').trim(); });
     return {
+      rowNumber: idx + 2,
       date: pick(map, ['date', 'order_date', 'sale_date', 'sold_date']),
       channel: pick(map, ['channel', 'platform', 'marketplace', 'store']),
       sku: pick(map, ['sku', 'item_id', 'listing_id']),
@@ -433,7 +460,47 @@ function parseCsvWithMeta(text) {
       status: pick(map, ['status', 'order_status']),
     };
   });
-  return { orders, delimiter: delim, unclosedQuote };
+  // dd/mm/yyyy vs mm/dd/yyyy is decided once per file, then dates are rewritten as YYYY-MM-DD.
+  const dateOrder = detectSlashDateOrder(orders.map(o => o.date));
+  if (!dateOrder.conflict) {
+    for (const o of orders) o.date = normalizeSlashDate(o.date, dateOrder.dayFirst);
+  }
+  return {
+    orders,
+    delimiter: delim,
+    unclosedQuote,
+    dateConflict: dateOrder.conflict,
+    ambiguousDateExample: dateOrder.conflict ? null : dateOrder.ambiguous,
+  };
+}
+
+const SLASH_DATE_RE = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(\s.*)?$/;
+
+function detectSlashDateOrder(values) {
+  let dayFirst = null;
+  let monthFirst = null;
+  let ambiguous = null;
+  for (const v of values) {
+    const m = SLASH_DATE_RE.exec(String(v || '').trim());
+    if (!m) continue;
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (a > 12 && b <= 12) dayFirst ??= m[0];
+    else if (b > 12 && a <= 12) monthFirst ??= m[0];
+    else if (a <= 12 && b <= 12 && a !== b) ambiguous ??= m[0];
+  }
+  if (dayFirst && monthFirst) return { dayFirst: false, conflict: [dayFirst, monthFirst], ambiguous: null };
+  return { dayFirst: Boolean(dayFirst), conflict: null, ambiguous: dayFirst || monthFirst ? null : ambiguous };
+}
+
+function normalizeSlashDate(value, dayFirst) {
+  const m = SLASH_DATE_RE.exec(String(value || '').trim());
+  if (!m) return value;
+  const month = Number(dayFirst ? m[2] : m[1]);
+  const day = Number(dayFirst ? m[1] : m[2]);
+  const year = Number(m[3]);
+  if (!isValidYmd(year, month, day)) return value;
+  return `${m[3]}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
 function parseCsv(text) {
@@ -457,6 +524,28 @@ function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
   };
   const byChannel = {};
   const byMonth = {};
+
+  // Values that would otherwise turn into $0.00 or a wrong fee table without anyone noticing.
+  const moneyFields = [['salePrice', 'Sale Price'], ['shippingCollected', 'Shipping Collected'], ['cogs', 'COGS'], ['shippingPaid', 'Shipping Paid'], ['adSpend', 'Ad Spend'], ['otherCosts', 'Other Costs'], ['customFeeOverride', 'Platform Fee']];
+  const badMoney = [];
+  const unknownChannels = new Map();
+  orders.forEach((o, i) => {
+    const where = o.rowNumber ? `line ${o.rowNumber}` : `row ${i + 1}`;
+    for (const [key, label] of moneyFields) {
+      if (!Number.isFinite(parseMoneyCents(o[key]))) badMoney.push(`${where} ${label} "${o[key]}"`);
+    }
+    if (!isKnownChannel(o.channel)) {
+      const name = String(o.channel).trim();
+      unknownChannels.set(name, (unknownChannels.get(name) || 0) + 1);
+    }
+  });
+  const warnings = [];
+  if (badMoney.length) {
+    warnings.push(`${badMoney.length} money value${badMoney.length === 1 ? '' : 's'} could not be read and counted as $0.00: ${badMoney.slice(0, 5).join('; ')}${badMoney.length > 5 ? '; ...' : ''}.`);
+  }
+  if (unknownChannels.size) {
+    warnings.push(`Channel${unknownChannels.size === 1 ? '' : 's'} ${[...unknownChannels.entries()].map(([n, c]) => `"${n}" (${c})`).join(', ')} ${unknownChannels.size === 1 ? 'has' : 'have'} no fee table, so ${unknownChannels.size === 1 ? 'it was' : 'they were'} charged Direct / Stripe fees (2.9% + $0.30). Add a Platform Fee column with the real fee to override.`);
+  }
 
   for (const r of rows) {
     totals.gross1099kCents += r.grossCollectedCents;
@@ -527,6 +616,7 @@ function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
     },
     byChannel: Object.values(byChannel).sort((a, b) => b.grossCents - a.grossCents),
     byMonth: Object.values(byMonth).sort((a, b) => a.month.localeCompare(b.month)),
+    warnings,
   };
 }
 
@@ -596,6 +686,16 @@ function showError(msg) {
 function clearError() {
   batchErrorEl.textContent = '';
   batchErrorEl.classList.add('hidden');
+  const warnEl = document.getElementById('batchWarn');
+  warnEl.textContent = '';
+  warnEl.classList.add('hidden');
+}
+
+function showWarnings(list) {
+  if (!list.length) return;
+  const warnEl = document.getElementById('batchWarn');
+  warnEl.innerHTML = list.map(escHtml).join('<br>');
+  warnEl.classList.remove('hidden');
 }
 
 function invalidateResults() {
@@ -656,6 +756,13 @@ function runBatch() {
     showError('CSV format error: detected an unclosed double-quote ("). Fix the unmatched quote and recalculate.');
     return;
   }
+  if (parsed.dateConflict) {
+    lastSummary = null;
+    resultsAreaEl.classList.add('hidden');
+    if (IS_PRO) { btnExportCsvEl.disabled = true; btnExportMdEl.disabled = true; }
+    showError('Dates use both day/month (' + parsed.dateConflict[0] + ') and month/day (' + parsed.dateConflict[1] + ') order. Use one order, or YYYY-MM-DD, for every date.');
+    return;
+  }
   const rawOrders = parsed.orders;
   if (!rawOrders.length) {
     lastSummary = null;
@@ -668,6 +775,10 @@ function runBatch() {
   const activeOrders = truncated ? rawOrders.slice(0, FREE_ROW_LIMIT) : rawOrders;
   lastSummary = summarizeLedger(activeOrders, { taxRatePct: taxRateEl.value });
   shownRows = 200;
+  showWarnings([
+    ...(parsed.ambiguousDateExample ? ['Dates like ' + parsed.ambiguousDateExample + ' were read as month/day (US). If yours are day/month, switch to YYYY-MM-DD.'] : []),
+    ...lastSummary.warnings,
+  ]);
 
   resultsAreaEl.classList.remove('hidden');
   document.getElementById('previewNotice').textContent = truncated

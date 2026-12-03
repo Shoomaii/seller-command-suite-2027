@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import {
   calculateOrderProfit,
   extractMonthKey,
@@ -90,7 +94,8 @@ test('exports formula-injection-safe CSV while preserving numeric negative profi
   // Negative Net Profit, Margin %, and ROI % must stay unprefixed numeric strings for Excel SUM()
   const lines = csv.trim().split('\n');
   assert.ok(!lines[2].includes("'-"), `Negative numeric fields must not be apostrophe-prefixed: ${lines[2]}`);
-  assert.ok(lines[2].includes(',-21.76,'), `Expected exact numeric negative net profit in CSV: ${lines[2]}`);
+  // eBay $10.00 order: 13.6% = $1.36 + $0.30 per-order fee (orders of $10 or less) => 10 - 25 - 5 - 1.66
+  assert.ok(lines[2].includes(',-21.66,'), `Expected exact numeric negative net profit in CSV: ${lines[2]}`);
 
   const md = toScheduleCRunbook(summary);
   assert.ok(md.includes('Schedule C / 1099-K'));
@@ -198,4 +203,54 @@ test('500-case randomized property fuzz + 10,000-row scale & conservation invari
   assert.equal(summary.byMonth.length, 12);
   assert.ok(csv.length > 500000);
   assert.ok(elapsedMs < 3000, `10k-row summarize+CSV too slow: ${elapsedMs.toFixed(1)}ms`);
+});
+
+test('fee rules match the platforms\' published US fees (checked 2026-12-03)', () => {
+  // eBay: 13.6% of total incl. shipping; $0.30 per order at $10 or less, $0.40 above; 2.35% over $7,500
+  assert.equal(calculateOrderProfit({ channel: 'eBay', salePrice: 8, shippingCollected: 2 }).platformFeeCents, 136 + 30);
+  assert.equal(calculateOrderProfit({ channel: 'eBay', salePrice: 8, shippingCollected: 2.01 }).platformFeeCents, Math.round(1001 * 0.136) + 40);
+  assert.equal(calculateOrderProfit({ channel: 'eBay', salePrice: 8000 }).platformFeeCents, Math.round(750000 * 0.136 + 50000 * 0.0235) + 40);
+  // Whatnot: 8% of the item only, 2.9% + $0.30 of the whole order
+  assert.equal(calculateOrderProfit({ channel: 'Whatnot', salePrice: 100, shippingCollected: 10 }).platformFeeCents, 800 + Math.round(11000 * 0.029) + 30);
+  // Etsy Offsite Ads: 15% capped at $100 per order, on top of 6.5% + 3% + $0.25 + $0.20 listing
+  assert.equal(calculateOrderProfit({ channel: 'Etsy Offsite', salePrice: 100 }).platformFeeCents, 950 + 25 + 20 + 1500);
+  assert.equal(calculateOrderProfit({ channel: 'Etsy Offsite', salePrice: 1000 }).platformFeeCents, 9500 + 25 + 20 + 10000);
+  // Poshmark: $2.95 under $15, 20% at $15 or more
+  assert.equal(calculateOrderProfit({ channel: 'Poshmark', salePrice: 14.99 }).platformFeeCents, 295);
+  assert.equal(calculateOrderProfit({ channel: 'Poshmark', salePrice: 15 }).platformFeeCents, 300);
+});
+
+test('unreadable money and unknown channels are reported instead of silently becoming $0 or Stripe fees', () => {
+  const parsed = parseCsvWithMeta('Date,Channel,Item,Sale Price,COGS\n2027-01-02,Mercari,Hat,"$1,250.00 USD",5\n2027-01-03,PayPal,Cap,20,abc\n2027-01-04,eBay,Pin,10,2\n');
+  const summary = summarizeLedger(parsed.orders);
+  assert.equal(summary.warnings.length, 2);
+  assert.match(summary.warnings[0], /2 money values could not be read.*line 2 Sale Price.*line 3 COGS/);
+  assert.match(summary.warnings[1], /"Mercari" \(1\).*Direct \/ Stripe/);
+  assert.doesNotMatch(summary.warnings[1], /PayPal|eBay/);
+  assert.deepEqual(summarizeLedger(parseCsv('Date,Channel,Sale Price\n2027-01-01,Etsy,10\n')).warnings, []);
+});
+
+test('day/month date order is detected per file and dates are normalized for the monthly P&L', () => {
+  const dmy = parseCsvWithMeta('Date,Channel,Sale Price\n25/01/2027,Etsy,10\n05/02/2027,Etsy,10\n');
+  assert.deepEqual(dmy.orders.map(o => o.date), ['2027-01-25', '2027-02-05']);
+  assert.deepEqual(summarizeLedger(dmy.orders).byMonth.map(m => m.month), ['2027-01', '2027-02']);
+  const mdy = parseCsvWithMeta('Date,Channel,Sale Price\n01/25/2027,Etsy,10\n05/02/2027,Etsy,10\n');
+  assert.deepEqual(mdy.orders.map(o => o.date), ['2027-01-25', '2027-05-02']);
+  assert.equal(parseCsvWithMeta('Date,Channel,Sale Price\n25/01/2027,Etsy,10\n01/25/2027,Etsy,10\n').dateConflict.length, 2);
+  assert.equal(parseCsvWithMeta('Date,Channel,Sale Price\n05/02/2027,Etsy,10\n').ambiguousDateExample, '05/02/2027');
+});
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+test('public/index.html is a fresh, repeatable build with no personal address baked in', () => {
+  const env = { ...process.env };
+  for (const key of ['SUITE_CHECKOUT_URL', 'SUPPORT_EMAIL']) delete env[key];
+  const before = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+  for (let run = 0; run < 2; run++) {
+    execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'build.mjs')], { cwd: ROOT, env });
+    assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8'), before, 'public/index.html is stale: run npm run build and commit it');
+  }
+  const pro = fs.readFileSync(path.join(ROOT, 'release', '2027-seller-profit-tax-workbench.html'), 'utf8');
+  for (const html of [before, pro]) assert.doesNotMatch(html, /@gmail\.com|�/);
+  assert.match(pro, /toAccountantCsv/);
+  assert.doesNotMatch(before, /function toAccountantCsv/);
 });

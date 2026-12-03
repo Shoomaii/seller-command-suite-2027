@@ -8,6 +8,15 @@ const rootDir = path.resolve(__dirname, '..');
 const workspace = path.resolve(rootDir, '..');
 const stageDir = path.join(rootDir, 'release', 'suite-staging');
 
+// Buyers reach the seller through the store they bought from unless SUPPORT_EMAIL is set; no personal address is baked in.
+const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || '';
+if (SUPPORT_EMAIL && !/^[^\s@"'<>?]+@[^\s@"'<>?]+\.[a-z]{2,}$/i.test(SUPPORT_EMAIL)) {
+  throw new Error(`Invalid SUPPORT_EMAIL: ${SUPPORT_EMAIL}`);
+}
+const SUPPORT_LINE = SUPPORT_EMAIL
+  ? `Support: ${SUPPORT_EMAIL}`
+  : 'Support: reply to your purchase receipt or message the seller on the store where you bought this.';
+
 fs.rmSync(stageDir, { recursive: true, force: true });
 fs.mkdirSync(path.join(stageDir, 'templates'), { recursive: true });
 
@@ -66,7 +75,7 @@ const startHereHtml = `<!doctype html>
     <a class="card" href="./03-shopify-redirect-restore-planner-pro.html"><span class="tag">TOOL 3</span><h2>Shopify Redirect Overwrite &amp; Rollback Pro</h2><p>Catch silent URL overwrites, duplicate conflicts, chains &amp; loops before importing Shopify redirects + 1-click rollback CSVs.</p></a>
     <a class="card" href="./04-overdue-invoice-chaser.html"><span class="tag">TOOL 4</span><h2>Overdue-Invoice Chaser &amp; AR Aging Workbench</h2><p>Group unpaid wholesale/client invoices into 4 aging buckets and generate tone-escalating payment reminders in seconds.</p></a>
   </div>
-  <p style="margin-top:22px;font-size:13px;color:#94a3b8;">Starter Excel/Google Sheets CSV templates are inside the <code>templates/</code> folder. License terms in <code>LICENSE.txt</code>. Support: jshoomaii@gmail.com</p>
+  <p style="margin-top:22px;font-size:13px;color:#94a3b8;">Starter Excel/Google Sheets CSV templates are inside the <code>templates/</code> folder. License terms in <code>LICENSE.txt</code>. ${SUPPORT_LINE.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>
 </div></body></html>`;
 
 fs.writeFileSync(path.join(stageDir, 'START-HERE.html'), startHereHtml);
@@ -88,7 +97,7 @@ fs.writeFileSync(path.join(stageDir, 'LICENSE.txt'), [
   '- Software is provided "AS IS" without warranty of any kind. Tax, tariff, and accounting outputs',
   '  are bookkeeping references; confirm final filings with your CPA or licensed customs broker.',
   '',
-  'Support: jshoomaii@gmail.com',
+  SUPPORT_LINE,
 ].join('\n') + '\n');
 fs.writeFileSync(path.join(stageDir, 'README.txt'), [
   '2027 E-Commerce & Reseller All-in-One Command Suite (Offline Pro)',
@@ -98,7 +107,7 @@ fs.writeFileSync(path.join(stageDir, 'README.txt'), [
   '3. Use templates/2027-reseller-sales-template.csv in Excel or Google Sheets to log sales, then drop it into Tool #1 for instant P&L and Schedule C tax prep.',
   '',
   'License: See LICENSE.txt (personal & commercial use for your own stores/clients; no resale of raw bundle).',
-  'Support: jshoomaii@gmail.com',
+  SUPPORT_LINE,
 ].join('\n') + '\n');
 
 const zipPath = path.join(rootDir, 'release', '2027-ecommerce-reseller-command-suite.zip');

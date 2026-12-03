@@ -35,15 +35,16 @@
 
 ## Full Product Description (Copy-Paste into Etsy, Gumroad & Payhip)
 ```markdown
-Stop paying $39 for a fragile Excel sheet that breaks when you sort a column—or $100+/month for stacked Shopify & bookkeeping apps.
+Stop paying $39 for a fragile Excel sheet that breaks when you sort a column, or $100+/month for stacked Shopify & bookkeeping apps.
 
 The **2027 E-Commerce & Reseller Command Suite** gives you **4 complete, self-contained offline browser apps + Excel/Google Sheets CSV templates** for one **$19** payment. Double-click `START-HERE.html` on Mac, Windows, or Chromebook—100% private, zero logins, zero subscriptions, works offline forever.
 
 ### What's Included in Your Instant Download (4-in-1 Suite)
 
 1. **2027 Multi-Channel Seller Profit, Fee & 1099-K Tax Workbench**
-   - Built-in accurate fee engines for **Shopify (Basic/Grow), Etsy (standard & 15% Offsite Ads), eBay, Amazon FBM, Whatnot, Poshmark, and Stripe/Direct**
-   - Drop in your sales CSV (up to 10,000+ orders) to calculate exact Gross 1099-K Box 1a totals, Platform Fees, COGS, Shipping Paid, Ad Spend, Net Profit, Margin %, and ROI %
+   - Built-in fee estimates for **Shopify (Basic/Grow), Etsy (standard & 15% Offsite Ads), eBay, Amazon FBM, Whatnot, Poshmark, and Stripe/Direct**, based on each platform's published US fees (checked December 2026). Add a Platform Fee column to use your exact fees instead.
+   - Drop in your sales CSV (10,000+ orders is fine) to total your gross payments (a 1099-K Box 1a reference), Platform Fees, COGS, Shipping Paid, Ad Spend, Net Profit, Margin %, and ROI %
+   - Warns you about anything it can't read (a money value, an unknown sales channel, or mixed day/month date formats) instead of quietly counting it as $0
    - Automatic **Channel Breakdown**, **Monthly Jan–Dec P&L**, and **Estimated Quarterly Tax Set-Aside**
    - 1-click exports: **Accountant-Ready Cleaned Ledger CSV** + **Schedule C / 1099-K Tax Runbook (.md)**
 
@@ -52,11 +53,21 @@ The **2027 E-Commerce & Reseller Command Suite** gives you **4 complete, self-co
    - Instantly shows which products lost margin to tariffs and recommends updated DDP retail prices
 
 3. **Shopify Redirect Overwrite & Rollback Planner (Offline Pro)**
-   - Before importing bulk URL redirects into Shopify (which has no Undo button), catch silent overwrites, duplicate conflicts, redirect chains, and loops—and export an exact rollback restore CSV
+   - Before importing bulk URL redirects into Shopify (which has no Undo button), catch silent overwrites, duplicate conflicts, redirect chains, and loops, then export a rollback restore CSV
 
 4. **Overdue-Invoice Chaser & Wholesale AR Aging Workbench**
-   - Drop an unpaid invoice CSV to sort clients into 4 aging buckets (`1–7d`, `8–21d`, `22–45d`, `46+d`) and copy tone-escalating payment reminders in seconds
+   - Drop an unpaid invoice CSV to sort clients into 4 aging buckets (`1–7d`, `8–21d`, `22–45d`, `46+d`) and copy payment reminders signed with your own name, from friendly to firm
 
 5. **BONUS Excel / Google Sheets Starter Templates**
    - `2027-reseller-sales-template.csv` & `2027-inventory-cogs-template.csv` ready to open in Excel, Google Sheets, or Apple Numbers.
 ```
+
+---
+
+## Release checklist (owner)
+
+1. Build the ZIP on a machine with all four repos side by side (`seller-command-suite-2027`, `us-import-duty-estimator`, `shopify-redirect-restore-planner`, `overdue-invoice-chaser`): build each tool, then run `npm run package` here. Packaging stops with "Missing required suite artifact" if any tool's release file is missing. Optional: `SUPPORT_EMAIL=you@example.com npm run package` puts a support address in the ZIP; otherwise buyers are told to reply to their receipt.
+2. Open `START-HERE.html` from the unzipped folder and open each of the 4 tools offline. Load each tool's sample once.
+3. Create the Payhip / Gumroad / Etsy product with the copy above and upload the ZIP.
+4. Rebuild the free page with the product link: `SUITE_CHECKOUT_URL=https://payhip.com/b/XXXX npm run build`, commit `public/index.html`, then deploy `public/` (`npx wrangler deploy`). Until then the free page's upgrade banner has no buy button.
+5. Fee estimates were checked against eBay's and Whatnot's own fee pages and recent third-party guides for Etsy and Poshmark on 2026-12-03. Recheck before tax season.
