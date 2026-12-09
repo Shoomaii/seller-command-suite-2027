@@ -14,12 +14,34 @@ if (proMarkerIdx === -1) {
 }
 const freeEngineSource = rawEngineSource.slice(0, proMarkerIdx).trim();
 
-// The product page URL (Payhip / Gumroad / Etsy). No personal address is baked into the public page:
-// without SUITE_CHECKOUT_URL the upgrade banner shows no buy button.
-const RAW_CHECKOUT_URL = process.env.SUITE_CHECKOUT_URL || '';
-if (RAW_CHECKOUT_URL && !/^(?:https:\/\/|mailto:)[^\s"'<>]+$/i.test(RAW_CHECKOUT_URL)) {
-  throw new Error(`Invalid SUITE_CHECKOUT_URL: ${RAW_CHECKOUT_URL}`);
+// The only checkout setting is checkoutUrl in suite.config.json.
+// SUITE_CHECKOUT_URL overrides that file when the variable is set (including to an empty string).
+// No personal address is baked in. An empty URL leaves a "Buy link coming soon" note instead of a dead button.
+function loadCheckoutUrl() {
+  const configPath = path.join(rootDir, 'suite.config.json');
+  let fileUrl = '';
+  if (fs.existsSync(configPath)) {
+    let cfg;
+    try {
+      cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    } catch (err) {
+      throw new Error(`suite.config.json is not valid JSON: ${err.message}`);
+    }
+    if (cfg.checkoutUrl != null && typeof cfg.checkoutUrl !== 'string') {
+      throw new Error('suite.config.json checkoutUrl must be a string');
+    }
+    fileUrl = String(cfg.checkoutUrl ?? '').trim();
+  }
+  const raw = (process.env.SUITE_CHECKOUT_URL !== undefined ? process.env.SUITE_CHECKOUT_URL : fileUrl).trim();
+  if (/XXXX|\{\{|\}\}|YOUR_PAYHIP|YOUR_PRODUCT|YOUR_LIVE/i.test(raw)) {
+    throw new Error(`Checkout URL still has a placeholder (${raw}). Paste the real Payhip product URL into suite.config.json checkoutUrl.`);
+  }
+  if (raw && !/^(?:https:\/\/|mailto:)[^\s"'<>]+$/i.test(raw)) {
+    throw new Error(`Invalid checkout URL: ${raw}. Use an https:// or mailto: URL in suite.config.json checkoutUrl.`);
+  }
+  return raw;
 }
+const RAW_CHECKOUT_URL = loadCheckoutUrl();
 const escAttr = s => String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 const CHECKOUT_URL = escAttr(RAW_CHECKOUT_URL);
 
@@ -93,6 +115,7 @@ function renderHtml({ isPro }) {
 <main class="wrap">
   <section class="card">
     <h2>1. Instant Single-Item Profit &amp; Margin Check</h2>
+    <p class="muted">Platform fee figures are US estimates for bookkeeping. They are not a quote from the marketplace and not tax advice.</p>
     <div class="grid">
       <div><label for="sChannel">Channel</label><select id="sChannel"></select></div>
       <div><label for="sQty">Qty</label><input id="sQty" type="number" min="1" step="1" value="1"/></div>
@@ -142,9 +165,11 @@ function renderHtml({ isPro }) {
     <div class="banner" id="suiteBanner">
       <div>
         <strong style="font-size:16px;">Get the Full 4-in-1 2027 E-Commerce &amp; Reseller Command Suite ($19 One-Time)</strong>
-        <p>Unlocks unlimited CSV rows + 1-click Accountant CSV &amp; Schedule C Tax Runbook exports — PLUS 3 bonus offline apps: <strong>US Import Duty &amp; Landed Cost Estimator</strong>, <strong>Shopify Redirect Restore Planner</strong>, and <strong>Overdue-Invoice Chaser</strong> + starter CSV templates for Excel or Google Sheets. $19 once, no subscription.</p>
+        <p>Unlocks unlimited CSV rows + 1-click Accountant CSV &amp; Schedule C Tax Runbook exports — PLUS 3 bonus offline apps: <strong>US Import Duty &amp; Landed Cost Estimator</strong>, <strong>Shopify Redirect Restore Planner</strong>, and <strong>Overdue-Invoice Chaser</strong> + starter CSV templates for Excel or Google Sheets. $19 once, no subscription.${RAW_CHECKOUT_URL ? '' : ' The $19 buy link is not on this page yet.'}</p>
       </div>
-      ${RAW_CHECKOUT_URL ? `<a class="btn btn-light" href="${CHECKOUT_URL}" ${RAW_CHECKOUT_URL.startsWith('http') ? 'target="_blank" rel="noopener"' : ''}>Get 4-in-1 Suite ($19)</a>` : ''}
+      ${RAW_CHECKOUT_URL
+        ? `<a class="btn btn-light" id="btnBuySuite" href="${CHECKOUT_URL}" ${RAW_CHECKOUT_URL.startsWith('http') ? 'target="_blank" rel="noopener"' : ''}>Get 4-in-1 Suite ($19)</a>`
+        : '<span class="btn btn-light" id="btnBuySuite" aria-disabled="true" style="opacity:.72;cursor:default;">Buy link coming soon</span>'}
     </div>
     `}
   </section>
@@ -152,6 +177,7 @@ function renderHtml({ isPro }) {
 
 <script>
 const IS_PRO = ${isPro ? 'true' : 'false'};
+const CHECKOUT_URL = ${JSON.stringify(RAW_CHECKOUT_URL)};
 const FREE_ROW_LIMIT = 15;
 ${engineCode}
 
@@ -395,8 +421,13 @@ function scrollToUpgrade() {
   banner.classList.add('highlight');
   setTimeout(() => banner.classList.remove('highlight'), 1400);
 }
-btnExportCsvEl.addEventListener('click', scrollToUpgrade);
-btnExportMdEl.addEventListener('click', scrollToUpgrade);`}
+function goUpgrade() {
+  if (!CHECKOUT_URL) { scrollToUpgrade(); return; }
+  if (CHECKOUT_URL.startsWith('http')) window.open(CHECKOUT_URL, '_blank', 'noopener');
+  else window.location.href = CHECKOUT_URL;
+}
+btnExportCsvEl.addEventListener('click', goUpgrade);
+btnExportMdEl.addEventListener('click', goUpgrade);`}
 </script>
 </body>
 </html>`;

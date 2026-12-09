@@ -62,7 +62,7 @@ export const CHANNELS = {
   },
   poshmark: {
     id: 'poshmark',
-    label: 'Poshmark ($2.95 under $15 / 20% over $15)',
+    label: 'Poshmark ($2.95 under $15 / 20% at $15+)',
     pctRate: 0.20,
     fixedCents: 0,
     listingCents: 0,
