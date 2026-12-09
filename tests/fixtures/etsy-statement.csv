@@ -1,0 +1,6 @@
+Date,Type,Title,Info,Currency,Amount,Fees & Taxes,Net
+"September 3, 2026",Sale,Payment for Order #1001,Order #1001,USD,39.00,-1.42,37.58
+"September 3, 2026",Fee,Transaction fee: Mug,Order #1001,USD,--,-2.54,-2.54
+"September 3, 2026",Fee,Listing fee,Order #1001,USD,--,-0.20,-0.20
+"September 3, 2026",Tax,Sales tax paid by buyer,Order #1001,USD,-2.50,--,-2.50
+"September 4, 2026",Refund,Refund to buyer for Order #1002,Order #1002,USD,-20.00,--,-20.00

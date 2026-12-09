@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/*.test.mjs",
+    "test": "node --test --test-concurrency=1 tests/*.test.mjs",
     "build": "node scripts/build.mjs",
     "package": "node scripts/build.mjs && node scripts/package_suite.mjs"
   }
