@@ -1,5 +1,6 @@
 /**
- * Deterministic 2027 Multi-Channel Reseller & E-Commerce Profit, Fee & 1099-K Tax Engine.
+ * Deterministic 2027 seller profit and fee engine.
+ * Fee tables are US estimates. A Platform Fee column, or an imported marketplace report, replaces them.
  * Uses integer-cent arithmetic throughout to prevent floating-point drift in P&L reconciliation.
  */
 
@@ -30,7 +31,7 @@ export const CHANNELS = {
   },
   etsy_offsite_15: {
     id: 'etsy_offsite_15',
-    label: 'Etsy + 15% Offsite Ads (fee capped at $100/order)',
+    label: 'Etsy + Offsite Ads (12% or 15%, cap $100)',
     pctRate: 0.245,
     fixedCents: 25,
     listingCents: 20,
@@ -170,7 +171,94 @@ export function extractMonthKey(dateRaw) {
   return 'Undated';
 }
 
-export function calculateOrderProfit(order) {
+/** US Whatnot commission by tier and category, in effect 2026-09-21. Processing is separate (2.9% + $0.30). */
+export const WHATNOT_US_RATES = {
+  standard: { sports: 0.08, tcg: 0.08, fashion: 0.08, collectibles: 0.08, coins: 0.04, other: 0.08 },
+  tier1: { sports: 0.0775, tcg: 0.0775, fashion: 0.07, collectibles: 0.0725, coins: 0.039, other: 0.07 },
+  tier2: { sports: 0.075, tcg: 0.075, fashion: 0.065, collectibles: 0.065, coins: 0.038, other: 0.065 },
+  tier3: { sports: 0.0725, tcg: 0.0725, fashion: 0.055, collectibles: 0.06, coins: 0.037, other: 0.055 },
+  tier4: { sports: 0.07, tcg: 0.07, fashion: 0.05, collectibles: 0.05, coins: 0.036, other: 0.04 },
+  tier5: { sports: 0.0675, tcg: 0.0675, fashion: 0.045, collectibles: 0.05, coins: 0.0355, other: 0.04 },
+  tier6: { sports: 0.065, tcg: 0.065, fashion: 0.045, collectibles: 0.05, coins: 0.035, other: 0.04 },
+};
+
+export const WHATNOT_TIER_LABELS = [
+  ['standard', 'Standard ($0–$14,999 / 4 weeks)'],
+  ['tier1', 'Tier 1 ($15,000–$34,999)'],
+  ['tier2', 'Tier 2 ($35,000–$49,999)'],
+  ['tier3', 'Tier 3 ($50,000–$99,999)'],
+  ['tier4', 'Tier 4 ($100,000–$249,999)'],
+  ['tier5', 'Tier 5 ($250,000–$499,999)'],
+  ['tier6', 'Tier 6 ($500,000+)'],
+];
+
+export const WHATNOT_CATEGORY_LABELS = [
+  ['other', 'Other (default 8%)'],
+  ['sports', 'Sports'],
+  ['tcg', 'TCG'],
+  ['fashion', 'Fashion'],
+  ['collectibles', 'Other collectibles'],
+  ['coins', 'Coins'],
+];
+
+export const DEFAULT_FEE_SETTINGS = {
+  whatnotTier: 'standard',
+  whatnotCategory: 'other',
+  ebayCategory: 'most',
+  ebayStore: 'none',
+  etsyOffsite: 'off',
+};
+
+export function normalizeFeeSettings(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const tier = WHATNOT_US_RATES[src.whatnotTier] ? src.whatnotTier : 'standard';
+  const category = WHATNOT_US_RATES[tier][src.whatnotCategory] != null ? src.whatnotCategory : 'other';
+  const ebayCategory = ['most', 'books', 'cards', 'coins', 'jewelry'].includes(src.ebayCategory) ? src.ebayCategory : 'most';
+  const ebayStore = src.ebayStore === 'starter' || src.ebayStore === 'basic' ? src.ebayStore : 'none';
+  const etsyOffsite = src.etsyOffsite === '12' || src.etsyOffsite === '15' ? src.etsyOffsite : 'off';
+  return { whatnotTier: tier, whatnotCategory: category, ebayCategory, ebayStore, etsyOffsite };
+}
+
+function marginalFee(amount, pct, cap, overPct) {
+  return Math.round(Math.min(amount, cap) * pct + Math.max(0, amount - cap) * overPct);
+}
+
+function ebayFeeCents(amount, settings) {
+  const storeBasic = settings.ebayStore === 'basic';
+  const perOrder = amount <= 1000 ? 30 : 40;
+  const cat = settings.ebayCategory;
+  if (cat === 'jewelry') {
+    const cut = 500000;
+    const under = storeBasic ? 0.13 : 0.15;
+    const over = storeBasic ? 0.07 : 0.09;
+    return Math.round(amount * (amount > cut ? over : under)) + perOrder;
+  }
+  if (cat === 'books') {
+    return marginalFee(amount, 0.153, storeBasic ? 250000 : 750000, 0.0235) + perOrder;
+  }
+  if (cat === 'cards') {
+    return marginalFee(amount, storeBasic ? 0.1235 : 0.1325, storeBasic ? 250000 : 750000, 0.0235) + perOrder;
+  }
+  if (cat === 'coins') {
+    if (storeBasic) return marginalFee(amount, 0.09, 400000, 0.0235) + perOrder;
+    return marginalFee(amount, 0.1325, 750000, 0.0235) + perOrder;
+  }
+  const pct = storeBasic ? 0.127 : 0.136;
+  const cap = storeBasic ? 250000 : 750000;
+  return marginalFee(amount, pct, cap, 0.0235) + perOrder;
+}
+
+function etsyFeeCents({ saleCents, shipCents, taxCents, qty, offsiteRate }) {
+  const merchandise = saleCents + shipCents;
+  const transaction = Math.round(merchandise * 0.065);
+  const processing = Math.round((merchandise + taxCents) * 0.03) + 25;
+  const listing = 20 * qty;
+  const offsite = offsiteRate > 0 ? Math.min(10000, Math.round(merchandise * offsiteRate)) : 0;
+  return transaction + processing + listing + offsite;
+}
+
+export function calculateOrderProfit(order, feeSettings) {
+  const settings = normalizeFeeSettings(feeSettings);
   const channelId = normalizeChannel(order.channel);
   const spec = CHANNELS[channelId];
   const rawQty = (order.qty === '' || order.qty === null || order.qty === undefined) ? 1 : Number(order.qty);
@@ -181,30 +269,35 @@ export function calculateOrderProfit(order) {
   const shipPaidCents = Math.max(0, toCents(order.shippingPaid));
   const adSpendCents = Math.max(0, toCents(order.adSpend));
   const otherCostCents = Math.max(0, toCents(order.otherCosts));
+  const salesTaxCents = Math.max(0, toCents(order.salesTax));
   const refunded = /^(refund|cancel|void|return)/i.test(String(order.status || ''));
 
   const grossCollectedCents = saleCents + shipCollectedCents;
   let platformFeeCents = 0;
+  let offsiteRate = 0;
+  if (channelId === 'etsy_offsite_15') offsiteRate = settings.etsyOffsite === '12' ? 0.12 : 0.15;
+  else if (channelId === 'etsy' && (settings.etsyOffsite === '12' || settings.etsyOffsite === '15')) offsiteRate = Number(settings.etsyOffsite) / 100;
 
   if (order.customFeeOverride !== undefined && order.customFeeOverride !== null && order.customFeeOverride !== '') {
     platformFeeCents = Math.max(0, toCents(order.customFeeOverride));
-  } else if (!refunded && grossCollectedCents > 0) {
+  } else if (!refunded && (grossCollectedCents > 0 || salesTaxCents > 0)) {
     if (spec.poshmarkRule) {
       platformFeeCents = saleCents > 0 ? (saleCents < 1500 ? 295 : Math.round(saleCents * 0.20)) : 0;
     } else if (channelId === 'ebay') {
-      // eBay "most categories": 13.6% of the total sale up to $7,500, 2.35% above; $0.30 per order at $10 or less, else $0.40.
-      platformFeeCents = Math.round(Math.min(grossCollectedCents, 750000) * 0.136 + Math.max(0, grossCollectedCents - 750000) * 0.0235)
-        + (grossCollectedCents <= 1000 ? 30 : 40);
+      // Fee base includes sales tax, matching eBay's "total amount of the sale".
+      platformFeeCents = ebayFeeCents(grossCollectedCents + salesTaxCents, settings);
     } else if (channelId === 'whatnot') {
-      // Whatnot: 8% commission on the item price only (not shipping) + 2.9% + $0.30 processing on the whole order.
-      platformFeeCents = Math.round(saleCents * 0.08) + Math.round(grossCollectedCents * 0.029) + 30;
+      const commission = WHATNOT_US_RATES[settings.whatnotTier][settings.whatnotCategory];
+      const processBase = grossCollectedCents + salesTaxCents;
+      platformFeeCents = Math.round(saleCents * commission) + Math.round(processBase * 0.029) + 30;
     } else if (channelId === 'amazon_fbm') {
-      // Amazon referral fee: 15% (most categories) of the total price incl. shipping, with a $0.30 minimum per item.
+      // Amazon referral fee: 15% (most categories) of the item price incl. shipping, not sales tax. $0.30 minimum per item.
       platformFeeCents = Math.max(30 * qty, Math.round(grossCollectedCents * spec.pctRate));
-    } else if (channelId === 'etsy_offsite_15') {
-      // Etsy standard fees + 15% Offsite Ads fee, which Etsy caps at $100 per order.
-      platformFeeCents = Math.round(grossCollectedCents * 0.095) + spec.fixedCents + (spec.listingCents * qty)
-        + Math.min(10000, Math.round(grossCollectedCents * 0.15));
+    } else if (channelId === 'etsy' || channelId === 'etsy_offsite_15') {
+      platformFeeCents = etsyFeeCents({ saleCents, shipCents: shipCollectedCents, taxCents: salesTaxCents, qty, offsiteRate });
+    } else if (channelId === 'shopify_basic' || channelId === 'shopify_grow' || channelId === 'stripe_direct') {
+      const feeBase = grossCollectedCents + salesTaxCents;
+      platformFeeCents = Math.round(feeBase * spec.pctRate) + spec.fixedCents;
     } else {
       const feeBase = spec.feeAppliesToShipping ? grossCollectedCents : saleCents;
       platformFeeCents = Math.round(feeBase * spec.pctRate) + spec.fixedCents + (spec.listingCents * qty);
@@ -236,6 +329,7 @@ export function calculateOrderProfit(order) {
     grossCollectedCents,
     saleCents,
     shipCollectedCents,
+    salesTaxCents,
     cogsCents: refunded ? 0 : cogsCents,
     platformFeeCents,
     shipPaidCents,
@@ -332,6 +426,7 @@ export function parseCsvWithMeta(text) {
     shippingPaid: ['shipping_paid', 'label_cost', 'shipping_cost', 'postage'],
     adSpend: ['ad_spend', 'ads', 'promoted_fee', 'marketing'],
     otherCosts: ['other_costs', 'supplies', 'packaging', 'other_expense'],
+    salesTax: ['sales_tax', 'seller_collected_tax', 'tax_collected', 'buyer_paid_tax'],
     customFeeOverride: ['platform_fee', 'fee_override', 'fees'],
     status: ['status', 'order_status', 'financial_status'],
   };
@@ -372,6 +467,7 @@ export function parseCsvWithMeta(text) {
       adSpend: pick(map, KEYS.adSpend),
       otherCosts: pick(map, KEYS.otherCosts),
       customFeeOverride: pick(map, KEYS.customFeeOverride),
+      salesTax: pick(map, KEYS.salesTax),
       status: pick(map, KEYS.status),
     };
   });
@@ -423,12 +519,15 @@ export function parseCsv(text) {
   return parseCsvWithMeta(text).orders;
 }
 
-export function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
-  const rows = orders.map(calculateOrderProfit);
+export function summarizeLedger(orders, { taxRatePct = 25, feeSettings } = {}) {
+  const settings = normalizeFeeSettings(feeSettings);
+  const rows = orders.map(order => calculateOrderProfit(order, settings));
   const totals = {
     orderCount: rows.length,
     completedCount: 0,
     refundedCount: 0,
+    refundedGrossCents: 0,
+    salesTaxCents: 0,
     gross1099kCents: 0,
     netRevenueCents: 0,
     cogsCents: 0,
@@ -442,7 +541,7 @@ export function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
   const byMonth = {};
 
   // Values that would otherwise turn into $0.00 or a wrong fee table without anyone noticing.
-  const moneyFields = [['salePrice', 'Sale Price'], ['shippingCollected', 'Shipping Collected'], ['cogs', 'COGS'], ['shippingPaid', 'Shipping Paid'], ['adSpend', 'Ad Spend'], ['otherCosts', 'Other Costs'], ['customFeeOverride', 'Platform Fee']];
+  const moneyFields = [['salePrice', 'Sale Price'], ['shippingCollected', 'Shipping Collected'], ['cogs', 'COGS'], ['shippingPaid', 'Shipping Paid'], ['adSpend', 'Ad Spend'], ['otherCosts', 'Other Costs'], ['salesTax', 'Sales Tax'], ['customFeeOverride', 'Platform Fee']];
   const badMoney = [];
   const unknownChannels = new Map();
   orders.forEach((o, i) => {
@@ -464,12 +563,14 @@ export function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
   }
 
   for (const r of rows) {
-    totals.gross1099kCents += r.grossCollectedCents;
+    totals.salesTaxCents += r.salesTaxCents;
     if (r.status === 'Refunded') {
       totals.refundedCount += 1;
+      totals.refundedGrossCents += r.grossCollectedCents;
     } else {
       totals.completedCount += 1;
       totals.netRevenueCents += r.grossCollectedCents;
+      totals.gross1099kCents += r.grossCollectedCents;
     }
     totals.cogsCents += r.cogsCents;
     totals.platformFeeCents += r.platformFeeCents;
@@ -484,6 +585,10 @@ export function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
         label: r.channelLabel,
         orders: 0,
         grossCents: 0,
+        completedGrossCents: 0,
+        refundedGrossCents: 0,
+        salesTaxCents: 0,
+        shippingCollectedCents: 0,
         feesCents: 0,
         cogsCents: 0,
         netProfitCents: 0,
@@ -492,6 +597,10 @@ export function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
     const ch = byChannel[r.channel];
     ch.orders += 1;
     ch.grossCents += r.status === 'Refunded' ? 0 : r.grossCollectedCents;
+    ch.completedGrossCents += r.status === 'Refunded' ? 0 : r.grossCollectedCents;
+    ch.refundedGrossCents += r.status === 'Refunded' ? r.grossCollectedCents : 0;
+    ch.salesTaxCents += r.salesTaxCents;
+    ch.shippingCollectedCents += r.status === 'Refunded' ? 0 : r.shipCollectedCents;
     ch.feesCents += r.platformFeeCents;
     ch.cogsCents += r.cogsCents;
     ch.netProfitCents += r.netProfitCents;
@@ -536,6 +645,59 @@ export function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
   };
 }
 
+export const IRS_1099K_NOTE = 'For 2026, a payment app or online marketplace (a third party settlement organization) must file Form 1099-K only when gross payments exceed $20,000 and the number of transactions exceeds 200. Payment-card payments have no minimum. A platform may still send a form below the federal threshold, and some states use a lower one. This panel is an estimate, not a tax form. Source: IRS Instructions for Form 1099-K (revised December 2026) and IRS Form 1099-K FAQs updated October 23, 2025.';
+
+/** Completed payments versus a platform-style 1099-K gross, with the gap spelled out. */
+export function reconcile1099k(summary) {
+  const channels = summary.byChannel.map(c => {
+    const completedGross = c.completedGrossCents || 0;
+    const refundedGross = c.refundedGrossCents || 0;
+    const tax = c.salesTaxCents || 0;
+    const shipping = c.shippingCollectedCents || 0;
+    const fees = c.feesCents || 0;
+    // IRS box 1a is the gross payment amount without subtracting refunds, fees, or shipping.
+    const estimatedBox1aCents = completedGross + tax + refundedGross;
+    const gaps = [];
+    if (refundedGross) gaps.push(`Refunds of ${formatMoney(refundedGross)} are left out of Completed payments. A 1099-K box 1a is gross without regard to refunds, so this estimate adds them back.`);
+    if (fees) gaps.push(`Fees of ${formatMoney(fees)} are not subtracted on a 1099-K. Treat them as a Schedule C expense.`);
+    if (shipping) gaps.push(`Shipping the buyer paid (${formatMoney(shipping)}) is inside the payment.`);
+    if (tax) gaps.push(`Sales tax of ${formatMoney(tax)} may be inside the payment the platform reports. It is not profit when you remit it.`);
+    if (!gaps.length) gaps.push('No refunds, sales tax, or fees were in this channel, so completed payments and the box 1a estimate match.');
+    return {
+      channel: c.channel,
+      label: c.label,
+      orders: c.orders,
+      completedGrossCents: completedGross,
+      refundedGrossCents: refundedGross,
+      salesTaxCents: tax,
+      shippingCollectedCents: shipping,
+      feesCents: fees,
+      estimatedBox1aCents,
+      ledgerNetCents: c.netProfitCents,
+      gapCents: estimatedBox1aCents - c.netProfitCents,
+      overFederalThreshold: estimatedBox1aCents > 2_000_000 && c.orders > 200,
+      gaps,
+    };
+  });
+  const totals = channels.reduce((acc, c) => {
+    acc.completedGrossCents += c.completedGrossCents;
+    acc.refundedGrossCents += c.refundedGrossCents;
+    acc.salesTaxCents += c.salesTaxCents;
+    acc.feesCents += c.feesCents;
+    acc.estimatedBox1aCents += c.estimatedBox1aCents;
+    acc.orders += c.orders;
+    return acc;
+  }, { completedGrossCents: 0, refundedGrossCents: 0, salesTaxCents: 0, feesCents: 0, estimatedBox1aCents: 0, orders: 0 });
+  totals.overFederalThreshold = totals.estimatedBox1aCents > 2_000_000 && totals.orders > 200;
+  return {
+    channels,
+    totals,
+    thresholdCents: 2_000_000,
+    thresholdTransactions: 200,
+    note: IRS_1099K_NOTE,
+  };
+}
+
 // __PRO_EXPORTS_START__
 export function toAccountantCsv(summary) {
   const esc = v => {
@@ -549,7 +711,7 @@ export function toAccountantCsv(summary) {
   const header = [
     'Date', 'Month', 'Channel', 'SKU', 'Item', 'Qty', 'Status',
     'Sale Price', 'Shipping Collected', 'Gross Collected', 'COGS',
-    'Platform & Payment Fees', 'Shipping Paid', 'Ad Spend', 'Other Costs',
+    'Platform & Payment Fees', 'Shipping Paid', 'Ad Spend', 'Other Costs', 'Sales Tax',
     'Net Profit', 'Margin %', 'ROI %',
   ];
   const lines = [header.join(',')];
@@ -564,6 +726,7 @@ export function toAccountantCsv(summary) {
       (r.shipPaidCents / 100).toFixed(2),
       (r.adSpendCents / 100).toFixed(2),
       (r.otherCostCents / 100).toFixed(2),
+      (r.salesTaxCents / 100).toFixed(2),
       (r.netProfitCents / 100).toFixed(2),
       r.marginPct.toFixed(2),
       r.roiPct.toFixed(2),
@@ -575,13 +738,15 @@ export function toAccountantCsv(summary) {
 export function toScheduleCRunbook(summary) {
   const t = summary.totals;
   const lines = [
-    '# 2027 E-Commerce & Reseller Schedule C / 1099-K Tax Prep Summary',
+    '# 2027 Seller Profit & Fee Workbench — Schedule C helper',
     '',
-    '> Reference bookkeeping worksheet generated locally in your browser. Confirm final tax filings with a CPA.',
+    '> Bookkeeping estimate generated in your browser. It is not a Form 1099-K and not tax advice. Confirm filings with a CPA.',
     '',
-    '## Core P&L & 1099-K Reconciliation',
+    '## Core P&L and 1099-K estimate',
     `- **Orders Processed:** ${t.orderCount} (${t.completedCount} completed, ${t.refundedCount} refunded)`,
-    `- **Gross Payments (1099-K Box 1a Reference):** ${formatMoney(t.gross1099kCents)}`,
+    `- **Completed payments (refunds excluded):** ${formatMoney(t.gross1099kCents)}`,
+    `- **Refunded payments excluded above:** ${formatMoney(t.refundedGrossCents || 0)}`,
+    `- **Sales tax tracked (not treated as profit):** ${formatMoney(t.salesTaxCents || 0)}`,
     `- **Net Sales Revenue (Excl. Refunds):** ${formatMoney(t.netRevenueCents)}`,
     `- **Cost of Goods Sold (Schedule C Part III):** ${formatMoney(t.cogsCents)}`,
     `- **Platform & Payment Processing Fees:** ${formatMoney(t.platformFeeCents)}`,

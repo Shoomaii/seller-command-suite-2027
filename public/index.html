@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>2027 Multi-Channel Seller Profit, Fee & 1099-K Tax Workbench — Free Preview</title>
+<title>2027 Seller Profit & Fee Workbench — Free Preview</title>
 <style>
   :root {
     --bg: #f8fafc; --card: #ffffff; --ink: #0f172a; --muted: #475569;
@@ -54,8 +54,8 @@
 <body>
 <header>
   <div class="wrap">
-    <h1>2027 Multi-Channel Seller Profit, Fee &amp; 1099-K Tax Workbench <span class="badge">FREE PREVIEW</span></h1>
-    <p>100% browser-only P&amp;L, platform fee calculator (Shopify, Etsy, eBay, Amazon, Whatnot, Poshmark, Stripe), and Schedule C / 1099-K reconciler. Zero cloud uploads. Zero broken spreadsheet formulas.</p>
+    <h1>2027 Seller Profit &amp; Fee Workbench <span class="badge">FREE PREVIEW</span></h1>
+    <p>Browser-only profit, platform fees, and a 1099-K estimate helper for Shopify, Etsy, eBay, Amazon, Whatnot, Poshmark, and Stripe. Nothing is uploaded. Fee figures are estimates unless you import a platform report.</p>
   </div>
 </header>
 
@@ -71,13 +71,39 @@
       <div><label for="sCogs">COGS, all units ($)</label><input id="sCogs" type="number" min="0" step="0.01" value="11.00"/></div>
       <div><label for="sShipOut">Shipping Label Paid ($)</label><input id="sShipOut" type="number" min="0" step="0.01" value="5.40"/></div>
       <div><label for="sAds">Ad / Promoted Spend ($)</label><input id="sAds" type="number" min="0" step="0.01" value="2.00"/></div>
+      <div><label for="sTax">Sales Tax Collected ($)</label><input id="sTax" type="number" min="0" step="0.01" value="0.00"/></div>
     </div>
+    <details style="margin-top:12px;">
+      <summary style="cursor:pointer;font-weight:600;">Fee settings (US estimates)</summary>
+      <p class="muted">Whatnot tiers are the US card in effect since September 21, 2026. eBay rates follow the public final-value-fee tables. Etsy Offsite Ads are 15% until a shop has passed $10,000 in a 365-day period, then 12%, capped at $100. A Platform Fee column or an imported report replaces these estimates.</p>
+      <div class="grid">
+        <div><label for="whatnotTier">Whatnot tier</label><select id="whatnotTier"></select></div>
+        <div><label for="whatnotCategory">Whatnot category</label><select id="whatnotCategory"></select></div>
+        <div><label for="ebayCategory">eBay category</label><select id="ebayCategory">
+          <option value="most">Most categories (13.6% / 12.7% with a full store)</option>
+          <option value="books">Books, movies, music (15.3%)</option>
+          <option value="cards">Trading cards (13.25% / 12.35% with a full store)</option>
+          <option value="coins">Coins, except bullion</option>
+          <option value="jewelry">Jewelry (15%, or 13% with a full store)</option>
+        </select></div>
+        <div><label for="ebayStore">eBay store</label><select id="ebayStore">
+          <option value="none">No store</option>
+          <option value="starter">Starter (same final value fees as no store)</option>
+          <option value="basic">Basic, Premium, Anchor, or Enterprise</option>
+        </select></div>
+        <div><label for="etsyOffsite">Etsy Offsite Ads</label><select id="etsyOffsite">
+          <option value="off">Off</option>
+          <option value="15">15% (shop under $10k)</option>
+          <option value="12">12% (shop has passed $10k)</option>
+        </select></div>
+      </div>
+    </details>
     <div class="kpis" id="singleKpis"></div>
   </section>
 
   <section class="card">
-    <h2>2. Full-Year Sales Ledger &amp; 1099-K / Schedule C Reconciler</h2>
-    <p class="muted">Drop or paste your multi-channel sales CSV (Shopify, Etsy, eBay, Amazon, Whatnot, Poshmark). Supports comma or semicolon CSVs and US/EU number formats. Columns: <code>Date, Channel, SKU, Item, Qty, Sale Price, Shipping Collected, COGS, Shipping Paid, Ad Spend, Status</code>. Money columns are totals for the row (all units), not per-unit prices. Add a <code>Platform Fee</code> column to use your real fees instead of the built-in estimates.</p>
+    <h2>2. Sales Ledger and 1099-K Estimate</h2>
+    <p class="muted">Paste your own ledger, or drop an Etsy monthly statement, an eBay transaction report, or a Whatnot weekly orders report. On those reports the fees already charged are used instead of the estimates. Your own ledger columns: <code>Date, Channel, SKU, Item, Qty, Sale Price, Shipping Collected, Sales Tax, COGS, Shipping Paid, Ad Spend, Status</code>. Add <code>Platform Fee</code> when you know the exact fee. Money columns are totals for the row.</p>
     <div class="btn-row" style="margin-bottom:10px;">
       <input type="file" id="csvFile" accept=".csv,text/csv" style="max-width:280px;"/>
       <button type="button" class="btn" id="btnSample">Load 2027 Sample Orders</button>
@@ -85,17 +111,20 @@
     </div>
     <textarea id="csvInput" placeholder="Paste CSV rows here or click Load 2027 Sample Orders..."></textarea>
     <div class="btn-row">
-      <button type="button" class="btn btn-primary" id="btnRun">Calculate 2027 P&amp;L &amp; 1099-K Summary</button>
-      <button type="button" class="btn btn-upgrade" id="btnExportCsv" >Unlock CSV Export (Pro Suite)</button>
-      <button type="button" class="btn btn-upgrade" id="btnExportMd" >Unlock Tax Runbook (Pro Suite)</button>
+      <button type="button" class="btn btn-primary" id="btnRun">Calculate profit and 1099-K estimate</button>
+      <button type="button" class="btn btn-upgrade" id="btnExportCsv" >Unlock CSV Export ($9)</button>
+      <button type="button" class="btn btn-upgrade" id="btnExportMd" >Unlock Schedule C helper ($9)</button>
+      <button type="button" class="btn btn-upgrade" id="btnSaveProject">Unlock save ($9)</button>
+      
     </div>
     <div id="batchError" class="alert alert-error hidden" role="alert"></div>
     <div id="batchWarn" class="alert alert-warn hidden" role="status"></div>
-    <div id="staleBadge" class="alert alert-warn hidden" role="status">Inputs changed since your last calculation. Click <strong>Calculate 2027 P&amp;L &amp; 1099-K Summary</strong> to refresh results and re-enable exports.</div>
+    <div id="staleBadge" class="alert alert-warn hidden" role="status">Inputs changed since your last calculation. Click <strong>Calculate profit and 1099-K estimate</strong> to refresh.</div>
 
     <div id="resultsArea" class="hidden">
       <div id="previewNotice" class="muted" style="margin-top:10px;"></div>
       <div class="kpis" id="batchKpis"></div>
+      <div id="reconcileBox"></div>
       <h3>Channel Breakdown</h3>
       <div class="table-wrap"><table id="channelTable"><thead><tr><th>Channel</th><th class="num">Orders</th><th class="num">Gross Sales</th><th class="num">Platform Fees</th><th class="num">COGS</th><th class="num">Net Profit</th></tr></thead><tbody></tbody></table></div>
       <h3 style="margin-top:18px;">Monthly P&amp;L</h3>
@@ -111,8 +140,8 @@
     
     <div class="banner" id="suiteBanner">
       <div>
-        <strong style="font-size:16px;">Get the Full 4-in-1 2027 E-Commerce &amp; Reseller Command Suite ($19 One-Time)</strong>
-        <p>Unlocks unlimited CSV rows + 1-click Accountant CSV &amp; Schedule C Tax Runbook exports — PLUS 3 bonus offline apps: <strong>US Import Duty &amp; Landed Cost Estimator</strong>, <strong>Shopify Redirect Restore Planner</strong>, and <strong>Overdue-Invoice Chaser</strong> + starter CSV templates for Excel or Google Sheets. $19 once, no subscription. The $19 buy link is not on this page yet.</p>
+        <strong style="font-size:16px;">Get the 2027 Seller Profit &amp; Fee Workbench ($9 once)</strong>
+        <p>The free preview calculates one item with no limit and the first 15 ledger rows, including a peek at an imported Etsy, eBay, or Whatnot report. $9 once unlocks the full report, saves the ledger in this browser and in a project file, and downloads the accountant CSV and Schedule C helper. The $9 buy link is not on this page yet.</p>
       </div>
       <span class="btn btn-light" id="btnBuySuite" aria-disabled="true" style="opacity:.72;cursor:default;">Buy link coming soon</span>
     </div>
@@ -125,7 +154,8 @@ const IS_PRO = false;
 const CHECKOUT_URL = "";
 const FREE_ROW_LIMIT = 15;
 /**
- * Deterministic 2027 Multi-Channel Reseller & E-Commerce Profit, Fee & 1099-K Tax Engine.
+ * Deterministic 2027 seller profit and fee engine.
+ * Fee tables are US estimates. A Platform Fee column, or an imported marketplace report, replaces them.
  * Uses integer-cent arithmetic throughout to prevent floating-point drift in P&L reconciliation.
  */
 
@@ -156,7 +186,7 @@ const CHANNELS = {
   },
   etsy_offsite_15: {
     id: 'etsy_offsite_15',
-    label: 'Etsy + 15% Offsite Ads (fee capped at $100/order)',
+    label: 'Etsy + Offsite Ads (12% or 15%, cap $100)',
     pctRate: 0.245,
     fixedCents: 25,
     listingCents: 20,
@@ -296,7 +326,94 @@ function extractMonthKey(dateRaw) {
   return 'Undated';
 }
 
-function calculateOrderProfit(order) {
+/** US Whatnot commission by tier and category, in effect 2026-09-21. Processing is separate (2.9% + $0.30). */
+const WHATNOT_US_RATES = {
+  standard: { sports: 0.08, tcg: 0.08, fashion: 0.08, collectibles: 0.08, coins: 0.04, other: 0.08 },
+  tier1: { sports: 0.0775, tcg: 0.0775, fashion: 0.07, collectibles: 0.0725, coins: 0.039, other: 0.07 },
+  tier2: { sports: 0.075, tcg: 0.075, fashion: 0.065, collectibles: 0.065, coins: 0.038, other: 0.065 },
+  tier3: { sports: 0.0725, tcg: 0.0725, fashion: 0.055, collectibles: 0.06, coins: 0.037, other: 0.055 },
+  tier4: { sports: 0.07, tcg: 0.07, fashion: 0.05, collectibles: 0.05, coins: 0.036, other: 0.04 },
+  tier5: { sports: 0.0675, tcg: 0.0675, fashion: 0.045, collectibles: 0.05, coins: 0.0355, other: 0.04 },
+  tier6: { sports: 0.065, tcg: 0.065, fashion: 0.045, collectibles: 0.05, coins: 0.035, other: 0.04 },
+};
+
+const WHATNOT_TIER_LABELS = [
+  ['standard', 'Standard ($0–$14,999 / 4 weeks)'],
+  ['tier1', 'Tier 1 ($15,000–$34,999)'],
+  ['tier2', 'Tier 2 ($35,000–$49,999)'],
+  ['tier3', 'Tier 3 ($50,000–$99,999)'],
+  ['tier4', 'Tier 4 ($100,000–$249,999)'],
+  ['tier5', 'Tier 5 ($250,000–$499,999)'],
+  ['tier6', 'Tier 6 ($500,000+)'],
+];
+
+const WHATNOT_CATEGORY_LABELS = [
+  ['other', 'Other (default 8%)'],
+  ['sports', 'Sports'],
+  ['tcg', 'TCG'],
+  ['fashion', 'Fashion'],
+  ['collectibles', 'Other collectibles'],
+  ['coins', 'Coins'],
+];
+
+const DEFAULT_FEE_SETTINGS = {
+  whatnotTier: 'standard',
+  whatnotCategory: 'other',
+  ebayCategory: 'most',
+  ebayStore: 'none',
+  etsyOffsite: 'off',
+};
+
+function normalizeFeeSettings(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const tier = WHATNOT_US_RATES[src.whatnotTier] ? src.whatnotTier : 'standard';
+  const category = WHATNOT_US_RATES[tier][src.whatnotCategory] != null ? src.whatnotCategory : 'other';
+  const ebayCategory = ['most', 'books', 'cards', 'coins', 'jewelry'].includes(src.ebayCategory) ? src.ebayCategory : 'most';
+  const ebayStore = src.ebayStore === 'starter' || src.ebayStore === 'basic' ? src.ebayStore : 'none';
+  const etsyOffsite = src.etsyOffsite === '12' || src.etsyOffsite === '15' ? src.etsyOffsite : 'off';
+  return { whatnotTier: tier, whatnotCategory: category, ebayCategory, ebayStore, etsyOffsite };
+}
+
+function marginalFee(amount, pct, cap, overPct) {
+  return Math.round(Math.min(amount, cap) * pct + Math.max(0, amount - cap) * overPct);
+}
+
+function ebayFeeCents(amount, settings) {
+  const storeBasic = settings.ebayStore === 'basic';
+  const perOrder = amount <= 1000 ? 30 : 40;
+  const cat = settings.ebayCategory;
+  if (cat === 'jewelry') {
+    const cut = 500000;
+    const under = storeBasic ? 0.13 : 0.15;
+    const over = storeBasic ? 0.07 : 0.09;
+    return Math.round(amount * (amount > cut ? over : under)) + perOrder;
+  }
+  if (cat === 'books') {
+    return marginalFee(amount, 0.153, storeBasic ? 250000 : 750000, 0.0235) + perOrder;
+  }
+  if (cat === 'cards') {
+    return marginalFee(amount, storeBasic ? 0.1235 : 0.1325, storeBasic ? 250000 : 750000, 0.0235) + perOrder;
+  }
+  if (cat === 'coins') {
+    if (storeBasic) return marginalFee(amount, 0.09, 400000, 0.0235) + perOrder;
+    return marginalFee(amount, 0.1325, 750000, 0.0235) + perOrder;
+  }
+  const pct = storeBasic ? 0.127 : 0.136;
+  const cap = storeBasic ? 250000 : 750000;
+  return marginalFee(amount, pct, cap, 0.0235) + perOrder;
+}
+
+function etsyFeeCents({ saleCents, shipCents, taxCents, qty, offsiteRate }) {
+  const merchandise = saleCents + shipCents;
+  const transaction = Math.round(merchandise * 0.065);
+  const processing = Math.round((merchandise + taxCents) * 0.03) + 25;
+  const listing = 20 * qty;
+  const offsite = offsiteRate > 0 ? Math.min(10000, Math.round(merchandise * offsiteRate)) : 0;
+  return transaction + processing + listing + offsite;
+}
+
+function calculateOrderProfit(order, feeSettings) {
+  const settings = normalizeFeeSettings(feeSettings);
   const channelId = normalizeChannel(order.channel);
   const spec = CHANNELS[channelId];
   const rawQty = (order.qty === '' || order.qty === null || order.qty === undefined) ? 1 : Number(order.qty);
@@ -307,30 +424,35 @@ function calculateOrderProfit(order) {
   const shipPaidCents = Math.max(0, toCents(order.shippingPaid));
   const adSpendCents = Math.max(0, toCents(order.adSpend));
   const otherCostCents = Math.max(0, toCents(order.otherCosts));
+  const salesTaxCents = Math.max(0, toCents(order.salesTax));
   const refunded = /^(refund|cancel|void|return)/i.test(String(order.status || ''));
 
   const grossCollectedCents = saleCents + shipCollectedCents;
   let platformFeeCents = 0;
+  let offsiteRate = 0;
+  if (channelId === 'etsy_offsite_15') offsiteRate = settings.etsyOffsite === '12' ? 0.12 : 0.15;
+  else if (channelId === 'etsy' && (settings.etsyOffsite === '12' || settings.etsyOffsite === '15')) offsiteRate = Number(settings.etsyOffsite) / 100;
 
   if (order.customFeeOverride !== undefined && order.customFeeOverride !== null && order.customFeeOverride !== '') {
     platformFeeCents = Math.max(0, toCents(order.customFeeOverride));
-  } else if (!refunded && grossCollectedCents > 0) {
+  } else if (!refunded && (grossCollectedCents > 0 || salesTaxCents > 0)) {
     if (spec.poshmarkRule) {
       platformFeeCents = saleCents > 0 ? (saleCents < 1500 ? 295 : Math.round(saleCents * 0.20)) : 0;
     } else if (channelId === 'ebay') {
-      // eBay "most categories": 13.6% of the total sale up to $7,500, 2.35% above; $0.30 per order at $10 or less, else $0.40.
-      platformFeeCents = Math.round(Math.min(grossCollectedCents, 750000) * 0.136 + Math.max(0, grossCollectedCents - 750000) * 0.0235)
-        + (grossCollectedCents <= 1000 ? 30 : 40);
+      // Fee base includes sales tax, matching eBay's "total amount of the sale".
+      platformFeeCents = ebayFeeCents(grossCollectedCents + salesTaxCents, settings);
     } else if (channelId === 'whatnot') {
-      // Whatnot: 8% commission on the item price only (not shipping) + 2.9% + $0.30 processing on the whole order.
-      platformFeeCents = Math.round(saleCents * 0.08) + Math.round(grossCollectedCents * 0.029) + 30;
+      const commission = WHATNOT_US_RATES[settings.whatnotTier][settings.whatnotCategory];
+      const processBase = grossCollectedCents + salesTaxCents;
+      platformFeeCents = Math.round(saleCents * commission) + Math.round(processBase * 0.029) + 30;
     } else if (channelId === 'amazon_fbm') {
-      // Amazon referral fee: 15% (most categories) of the total price incl. shipping, with a $0.30 minimum per item.
+      // Amazon referral fee: 15% (most categories) of the item price incl. shipping, not sales tax. $0.30 minimum per item.
       platformFeeCents = Math.max(30 * qty, Math.round(grossCollectedCents * spec.pctRate));
-    } else if (channelId === 'etsy_offsite_15') {
-      // Etsy standard fees + 15% Offsite Ads fee, which Etsy caps at $100 per order.
-      platformFeeCents = Math.round(grossCollectedCents * 0.095) + spec.fixedCents + (spec.listingCents * qty)
-        + Math.min(10000, Math.round(grossCollectedCents * 0.15));
+    } else if (channelId === 'etsy' || channelId === 'etsy_offsite_15') {
+      platformFeeCents = etsyFeeCents({ saleCents, shipCents: shipCollectedCents, taxCents: salesTaxCents, qty, offsiteRate });
+    } else if (channelId === 'shopify_basic' || channelId === 'shopify_grow' || channelId === 'stripe_direct') {
+      const feeBase = grossCollectedCents + salesTaxCents;
+      platformFeeCents = Math.round(feeBase * spec.pctRate) + spec.fixedCents;
     } else {
       const feeBase = spec.feeAppliesToShipping ? grossCollectedCents : saleCents;
       platformFeeCents = Math.round(feeBase * spec.pctRate) + spec.fixedCents + (spec.listingCents * qty);
@@ -362,6 +484,7 @@ function calculateOrderProfit(order) {
     grossCollectedCents,
     saleCents,
     shipCollectedCents,
+    salesTaxCents,
     cogsCents: refunded ? 0 : cogsCents,
     platformFeeCents,
     shipPaidCents,
@@ -458,6 +581,7 @@ function parseCsvWithMeta(text) {
     shippingPaid: ['shipping_paid', 'label_cost', 'shipping_cost', 'postage'],
     adSpend: ['ad_spend', 'ads', 'promoted_fee', 'marketing'],
     otherCosts: ['other_costs', 'supplies', 'packaging', 'other_expense'],
+    salesTax: ['sales_tax', 'seller_collected_tax', 'tax_collected', 'buyer_paid_tax'],
     customFeeOverride: ['platform_fee', 'fee_override', 'fees'],
     status: ['status', 'order_status', 'financial_status'],
   };
@@ -498,6 +622,7 @@ function parseCsvWithMeta(text) {
       adSpend: pick(map, KEYS.adSpend),
       otherCosts: pick(map, KEYS.otherCosts),
       customFeeOverride: pick(map, KEYS.customFeeOverride),
+      salesTax: pick(map, KEYS.salesTax),
       status: pick(map, KEYS.status),
     };
   });
@@ -549,12 +674,15 @@ function parseCsv(text) {
   return parseCsvWithMeta(text).orders;
 }
 
-function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
-  const rows = orders.map(calculateOrderProfit);
+function summarizeLedger(orders, { taxRatePct = 25, feeSettings } = {}) {
+  const settings = normalizeFeeSettings(feeSettings);
+  const rows = orders.map(order => calculateOrderProfit(order, settings));
   const totals = {
     orderCount: rows.length,
     completedCount: 0,
     refundedCount: 0,
+    refundedGrossCents: 0,
+    salesTaxCents: 0,
     gross1099kCents: 0,
     netRevenueCents: 0,
     cogsCents: 0,
@@ -568,7 +696,7 @@ function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
   const byMonth = {};
 
   // Values that would otherwise turn into $0.00 or a wrong fee table without anyone noticing.
-  const moneyFields = [['salePrice', 'Sale Price'], ['shippingCollected', 'Shipping Collected'], ['cogs', 'COGS'], ['shippingPaid', 'Shipping Paid'], ['adSpend', 'Ad Spend'], ['otherCosts', 'Other Costs'], ['customFeeOverride', 'Platform Fee']];
+  const moneyFields = [['salePrice', 'Sale Price'], ['shippingCollected', 'Shipping Collected'], ['cogs', 'COGS'], ['shippingPaid', 'Shipping Paid'], ['adSpend', 'Ad Spend'], ['otherCosts', 'Other Costs'], ['salesTax', 'Sales Tax'], ['customFeeOverride', 'Platform Fee']];
   const badMoney = [];
   const unknownChannels = new Map();
   orders.forEach((o, i) => {
@@ -590,12 +718,14 @@ function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
   }
 
   for (const r of rows) {
-    totals.gross1099kCents += r.grossCollectedCents;
+    totals.salesTaxCents += r.salesTaxCents;
     if (r.status === 'Refunded') {
       totals.refundedCount += 1;
+      totals.refundedGrossCents += r.grossCollectedCents;
     } else {
       totals.completedCount += 1;
       totals.netRevenueCents += r.grossCollectedCents;
+      totals.gross1099kCents += r.grossCollectedCents;
     }
     totals.cogsCents += r.cogsCents;
     totals.platformFeeCents += r.platformFeeCents;
@@ -610,6 +740,10 @@ function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
         label: r.channelLabel,
         orders: 0,
         grossCents: 0,
+        completedGrossCents: 0,
+        refundedGrossCents: 0,
+        salesTaxCents: 0,
+        shippingCollectedCents: 0,
         feesCents: 0,
         cogsCents: 0,
         netProfitCents: 0,
@@ -618,6 +752,10 @@ function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
     const ch = byChannel[r.channel];
     ch.orders += 1;
     ch.grossCents += r.status === 'Refunded' ? 0 : r.grossCollectedCents;
+    ch.completedGrossCents += r.status === 'Refunded' ? 0 : r.grossCollectedCents;
+    ch.refundedGrossCents += r.status === 'Refunded' ? r.grossCollectedCents : 0;
+    ch.salesTaxCents += r.salesTaxCents;
+    ch.shippingCollectedCents += r.status === 'Refunded' ? 0 : r.shipCollectedCents;
     ch.feesCents += r.platformFeeCents;
     ch.cogsCents += r.cogsCents;
     ch.netProfitCents += r.netProfitCents;
@@ -662,6 +800,371 @@ function summarizeLedger(orders, { taxRatePct = 25 } = {}) {
   };
 }
 
+const IRS_1099K_NOTE = 'For 2026, a payment app or online marketplace (a third party settlement organization) must file Form 1099-K only when gross payments exceed $20,000 and the number of transactions exceeds 200. Payment-card payments have no minimum. A platform may still send a form below the federal threshold, and some states use a lower one. This panel is an estimate, not a tax form. Source: IRS Instructions for Form 1099-K (revised December 2026) and IRS Form 1099-K FAQs updated October 23, 2025.';
+
+/** Completed payments versus a platform-style 1099-K gross, with the gap spelled out. */
+function reconcile1099k(summary) {
+  const channels = summary.byChannel.map(c => {
+    const completedGross = c.completedGrossCents || 0;
+    const refundedGross = c.refundedGrossCents || 0;
+    const tax = c.salesTaxCents || 0;
+    const shipping = c.shippingCollectedCents || 0;
+    const fees = c.feesCents || 0;
+    // IRS box 1a is the gross payment amount without subtracting refunds, fees, or shipping.
+    const estimatedBox1aCents = completedGross + tax + refundedGross;
+    const gaps = [];
+    if (refundedGross) gaps.push(`Refunds of ${formatMoney(refundedGross)} are left out of Completed payments. A 1099-K box 1a is gross without regard to refunds, so this estimate adds them back.`);
+    if (fees) gaps.push(`Fees of ${formatMoney(fees)} are not subtracted on a 1099-K. Treat them as a Schedule C expense.`);
+    if (shipping) gaps.push(`Shipping the buyer paid (${formatMoney(shipping)}) is inside the payment.`);
+    if (tax) gaps.push(`Sales tax of ${formatMoney(tax)} may be inside the payment the platform reports. It is not profit when you remit it.`);
+    if (!gaps.length) gaps.push('No refunds, sales tax, or fees were in this channel, so completed payments and the box 1a estimate match.');
+    return {
+      channel: c.channel,
+      label: c.label,
+      orders: c.orders,
+      completedGrossCents: completedGross,
+      refundedGrossCents: refundedGross,
+      salesTaxCents: tax,
+      shippingCollectedCents: shipping,
+      feesCents: fees,
+      estimatedBox1aCents,
+      ledgerNetCents: c.netProfitCents,
+      gapCents: estimatedBox1aCents - c.netProfitCents,
+      overFederalThreshold: estimatedBox1aCents > 2_000_000 && c.orders > 200,
+      gaps,
+    };
+  });
+  const totals = channels.reduce((acc, c) => {
+    acc.completedGrossCents += c.completedGrossCents;
+    acc.refundedGrossCents += c.refundedGrossCents;
+    acc.salesTaxCents += c.salesTaxCents;
+    acc.feesCents += c.feesCents;
+    acc.estimatedBox1aCents += c.estimatedBox1aCents;
+    acc.orders += c.orders;
+    return acc;
+  }, { completedGrossCents: 0, refundedGrossCents: 0, salesTaxCents: 0, feesCents: 0, estimatedBox1aCents: 0, orders: 0 });
+  totals.overFederalThreshold = totals.estimatedBox1aCents > 2_000_000 && totals.orders > 200;
+  return {
+    channels,
+    totals,
+    thresholdCents: 2_000_000,
+    thresholdTransactions: 200,
+    note: IRS_1099K_NOTE,
+  };
+}
+/**
+ * Marketplace report importers.
+ * Etsy column names are the commonly reported English monthly-statement layout.
+ * Etsy does not publish a column spec; confirm against a real download.
+ * eBay field names follow eBay's transaction-report field list.
+ * Whatnot names follow the Seller Weekly Orders Report metric list and the
+ * developer financial-report columns. A raw seller CSV has not been checked in.
+ */
+
+
+const MONTHS = {
+  jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
+  may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8, sep: 9, september: 9,
+  oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12,
+};
+
+function headerKey(value) {
+  return String(value || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+}
+
+function toIsoDate(raw) {
+  const s = String(raw || '').trim();
+  const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  const long = /^([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})/.exec(s);
+  if (long && MONTHS[long[1].toLowerCase()]) {
+    return `${long[3]}-${String(MONTHS[long[1].toLowerCase()]).padStart(2, '0')}-${String(long[2]).padStart(2, '0')}`;
+  }
+  const dmy = /^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})/.exec(s);
+  if (dmy && MONTHS[dmy[2].toLowerCase()]) {
+    return `${dmy[3]}-${String(MONTHS[dmy[2].toLowerCase()]).padStart(2, '0')}-${String(dmy[1]).padStart(2, '0')}`;
+  }
+  const ebay = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})/.exec(s);
+  if (ebay && MONTHS[ebay[2].toLowerCase()]) {
+    return `${ebay[3]}-${String(MONTHS[ebay[2].toLowerCase()]).padStart(2, '0')}-${String(ebay[1]).padStart(2, '0')}`;
+  }
+  return s;
+}
+
+function blankMoney(value) {
+  const s = String(value ?? '').trim();
+  if (!s || s === '--' || s === '-' || s === '—') return 0;
+  const cents = parseMoneyCents(s);
+  return Number.isFinite(cents) ? cents : NaN;
+}
+
+function readGrid(clean) {
+  const first = (clean.split(/\r\n|\r|\n/).find(l => l.trim() !== '') || '');
+  let inQ = false;
+  let commas = 0;
+  let semis = 0;
+  for (let i = 0; i < first.length; i += 1) {
+    const ch = first[i];
+    if (ch === '"') inQ = !inQ;
+    else if (!inQ && ch === ',') commas += 1;
+    else if (!inQ && ch === ';') semis += 1;
+  }
+  const delim = (semis > 0 && commas === 0) ? ';' : ',';
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+  for (let i = 0; i < clean.length; i += 1) {
+    const ch = clean[i];
+    if (inQuotes) {
+      if (ch === '"' && clean[i + 1] === '"') { field += '"'; i += 1; }
+      else if (ch === '"') inQuotes = false;
+      else field += ch;
+    } else if (ch === '"' && field === '') inQuotes = true;
+    else if (ch === delim) { row.push(field); field = ''; }
+    else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && clean[i + 1] === '\n') i += 1;
+      row.push(field);
+      if (row.some(c => c.trim() !== '')) rows.push(row);
+      row = [];
+      field = '';
+    } else field += ch;
+  }
+  row.push(field);
+  if (row.some(c => c.trim() !== '')) rows.push(row);
+  if (!rows.length) return { headers: [], records: [], unclosedQuote: inQuotes };
+  const headers = rows[0].map(headerKey);
+  const records = rows.slice(1).map(cols => {
+    const rec = {};
+    headers.forEach((h, idx) => { if (h) rec[h] = (cols[idx] || '').trim(); });
+    return rec;
+  });
+  return { headers, records, unclosedQuote: inQuotes };
+}
+
+function has(headers, key) {
+  return headers.includes(key);
+}
+
+function missingMessage(kind, headers, required) {
+  const found = headers.filter(Boolean).join(', ') || '(none)';
+  const need = required.join(', ');
+  return `${kind} is missing required columns (${need}). Columns in this file: ${found}.`;
+}
+
+function etsyOrderKey(rec) {
+  const blob = `${rec.title || ''} ${rec.info || ''}`;
+  const match = /order\s*#\s*(\d+)/i.exec(blob);
+  return match ? match[1] : '';
+}
+
+function parseEtsyStatement(grid) {
+  const { headers, records } = grid;
+  const feeKey = ['fees_taxes', 'fees_and_taxes', 'fees'].find(k => has(headers, k));
+  if (!has(headers, 'type') || !has(headers, 'amount') || !feeKey) {
+    return { error: missingMessage('This looks like an Etsy monthly statement', headers, ['Type', 'Amount', 'Fees & Taxes']) };
+  }
+  const groups = new Map();
+  records.forEach((rec, idx) => {
+    const type = String(rec.type || '').trim().toLowerCase();
+    if (!type || type === 'deposit') return;
+    const key = etsyOrderKey(rec) || `row-${idx + 2}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({ ...rec, _type: type, _line: idx + 2 });
+  });
+  const orders = [];
+  const warnings = ['Etsy statement Amount includes item, shipping, and any sales tax. Sales-tax rows are pulled out. Shipping the buyer paid stays inside the sale amount. Fees are the statement\'s own charges, not an estimate.'];
+  for (const [key, lines] of groups) {
+    let sale = 0;
+    let tax = 0;
+    let fees = 0;
+    let refund = 0;
+    let label = 0;
+    let offsite = false;
+    let title = '';
+    let date = '';
+    let bad = false;
+    for (const line of lines) {
+      const amount = blankMoney(line.amount);
+      const fee = blankMoney(line[feeKey]);
+      if (!Number.isFinite(amount) || !Number.isFinite(fee)) bad = true;
+      if (!date && line.date) date = toIsoDate(line.date);
+      if (!title && line.title) title = line.title;
+      const blob = `${line.title || ''} ${line.info || ''}`.toLowerCase();
+      if (blob.includes('offsite')) offsite = true;
+      if (line._type === 'sale') sale += Number.isFinite(amount) ? amount : 0;
+      else if (line._type === 'refund') refund += Math.abs(Number.isFinite(amount) ? amount : 0);
+      else if (line._type === 'tax' && blob.includes('sales tax')) tax += Math.abs(Number.isFinite(amount) ? amount : 0);
+      else if (line._type === 'shipping') label += Math.abs(Number.isFinite(amount) ? amount : 0) + Math.abs(Math.min(0, Number.isFinite(fee) ? fee : 0));
+      if (line._type === 'fee' || line._type === 'marketing' || line._type === 'vat' || line._type === 'sale') {
+        if (Number.isFinite(fee)) fees += -fee;
+      }
+    }
+    if (bad) warnings.push(`Order ${key} has a money value that could not be read.`);
+    const item = title.replace(/^payment for order #\d+\s*/i, '').trim() || `Etsy order ${key}`;
+    if (sale > 0) {
+      const taxPart = Math.min(tax, sale);
+      orders.push({
+        date, channel: offsite ? 'Etsy Offsite' : 'Etsy', item, qty: 1,
+        salePrice: (sale - taxPart) / 100, shippingCollected: 0, salesTax: taxPart / 100,
+        customFeeOverride: Math.max(0, fees) / 100, shippingPaid: label / 100,
+        status: 'Completed', sku: key.startsWith('row-') ? '' : key,
+      });
+    } else if (fees > 0 || label > 0) {
+      orders.push({
+        date, channel: 'Etsy', item: item || 'Etsy fee', qty: 1,
+        salePrice: 0, customFeeOverride: Math.max(0, fees) / 100, shippingPaid: label / 100,
+        status: 'Completed',
+      });
+    }
+    if (refund > 0) {
+      orders.push({
+        date, channel: 'Etsy', item: `Refund ${key}`, qty: 1,
+        salePrice: refund / 100, status: 'Refunded', sku: key.startsWith('row-') ? '' : key,
+      });
+    }
+  }
+  if (!orders.length) return { error: 'No Etsy sale, fee, or refund rows were found in this statement.' };
+  return { format: 'etsy_statement', orders, warnings, error: null, formatLabel: 'Etsy monthly statement' };
+}
+
+function sumKeys(rec, keys) {
+  let total = 0;
+  let saw = false;
+  for (const key of keys) {
+    if (rec[key] == null || rec[key] === '') continue;
+    const cents = blankMoney(rec[key]);
+    if (!Number.isFinite(cents)) return NaN;
+    total += Math.abs(cents);
+    saw = true;
+  }
+  return saw ? total : 0;
+}
+
+function parseEbayTransactions(grid) {
+  const { headers, records } = grid;
+  const feeKeys = ['final_value_fee_fixed', 'final_value_fee_variable', 'international_fee', 'below_standard_performance_fee', 'very_high_item_not_as_described_fee', 'very_high_item_not_as_described_fee'];
+  const presentFees = feeKeys.filter(k => has(headers, k));
+  if (!has(headers, 'item_subtotal') || !presentFees.length) {
+    return { error: missingMessage('This looks like an eBay transaction report', headers, ['Item subtotal', 'Final value fee - fixed', 'Final value fee - variable']) + ' In Seller Hub go to Payments, Reports, Transaction report, Customize column settings, and include the final value fee columns.' };
+  }
+  const orders = [];
+  const warnings = ['eBay collected tax is left out of profit. It is tax eBay remits. Seller collected tax is tracked as sales tax. Fees are the report\'s own final value fee columns, not an estimate.'];
+  records.forEach(rec => {
+    const type = String(rec.type || 'order').trim().toLowerCase();
+    if (type && type !== 'order' && type !== 'refund' && !type.startsWith('claim')) return;
+    const sale = blankMoney(rec.item_subtotal);
+    const ship = blankMoney(rec.shipping_and_handling || rec.postage_and_packaging);
+    const sellerTax = blankMoney(rec.seller_collected_tax);
+    const fees = sumKeys(rec, presentFees);
+    if (![sale, ship, sellerTax, fees].every(Number.isFinite)) {
+      warnings.push('An eBay row had a money value that could not be read and was skipped.');
+      return;
+    }
+    if (sale === 0 && fees === 0 && ship === 0) return;
+    orders.push({
+      date: toIsoDate(rec.transaction_creation_date || rec.date),
+      channel: 'eBay',
+      item: rec.item_title || 'eBay item',
+      sku: rec.custom_label || '',
+      qty: rec.quantity || '1',
+      salePrice: Math.abs(sale) / 100,
+      shippingCollected: Math.abs(ship) / 100,
+      salesTax: Math.abs(sellerTax) / 100,
+      customFeeOverride: (type === 'refund' ? 0 : fees) / 100,
+      status: type === 'refund' ? 'Refunded' : 'Completed',
+    });
+  });
+  if (!orders.length) return { error: 'No eBay order rows were found. Export the Transaction report with Type and Item subtotal included.' };
+  return { format: 'ebay_transactions', orders, warnings, error: null, formatLabel: 'eBay transaction report' };
+}
+
+function parseWhatnotOrders(grid) {
+  const { headers, records } = grid;
+  if (!has(headers, 'transaction_type')) {
+    return { error: missingMessage('This looks like a Whatnot orders report', headers, ['Transaction Type']) };
+  }
+  if (!has(headers, 'commission_fee') && !has(headers, 'payment_processing_fee') && !has(headers, 'post_coupon_price') && !has(headers, 'buyer_paid')) {
+    return { error: missingMessage('This looks like a Whatnot orders report', headers, ['Transaction Type', 'Post Coupon Price or Buyer Paid', 'Commission Fee', 'Payment Processing Fee']) };
+  }
+  const orders = [];
+  const warnings = ['Whatnot fees are the Commission Fee and Payment Processing Fee on the report. Buyer Paid minus Post Coupon Price is stored as shipping collected, and that remainder also includes any buyer-paid tax the report does not split out.'];
+  records.forEach(rec => {
+    const type = String(rec.transaction_type || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ');
+    const date = toIsoDate(rec.order_placed_at_utc || rec.transaction_completed_at_utc || rec.date);
+    if (type === 'order earnings' || type === 'order_earnings') {
+      const price = blankMoney(rec.post_coupon_price || rec.original_item_price);
+      const buyer = blankMoney(rec.buyer_paid);
+      const commission = blankMoney(rec.commission_fee);
+      const processing = blankMoney(rec.payment_processing_fee);
+      const feeTax = blankMoney(rec.tax_on_commission) + blankMoney(rec.tax_on_payment_processing_fee);
+      const shipPaid = blankMoney(rec.shipping_fee);
+      const cogs = blankMoney(rec.cost_of_goods);
+      if (![price, buyer, commission, processing, shipPaid, cogs].every(Number.isFinite)) {
+        warnings.push('A Whatnot order row had a money value that could not be read and was skipped.');
+        return;
+      }
+      const sale = price || Math.max(0, buyer);
+      orders.push({
+        date, channel: 'Whatnot', item: rec.listing_title || 'Whatnot order', sku: rec.sku || '',
+        qty: rec.quantity_sold || '1', salePrice: sale / 100,
+        shippingCollected: Math.max(0, buyer - sale) / 100,
+        customFeeOverride: Math.max(0, commission + processing + (Number.isFinite(feeTax) ? feeTax : 0)) / 100,
+        shippingPaid: Math.abs(shipPaid) / 100, cogs: Math.abs(cogs) / 100, status: 'Completed',
+      });
+    } else if (type === 'order refund' || type === 'order_refund') {
+      const amount = blankMoney(rec.transaction_amount || rec.buyer_paid || rec.post_coupon_price);
+      if (!Number.isFinite(amount) || amount === 0) return;
+      orders.push({
+        date, channel: 'Whatnot', item: rec.listing_title || 'Whatnot refund', sku: rec.sku || '',
+        salePrice: Math.abs(amount) / 100, status: 'Refunded',
+      });
+    } else if (type === 'tips' || type === 'tip') {
+      const amount = blankMoney(rec.transaction_amount || rec.buyer_paid);
+      if (!Number.isFinite(amount) || amount === 0) return;
+      orders.push({ date, channel: 'Whatnot', item: 'Tip', salePrice: Math.abs(amount) / 100, customFeeOverride: 0, status: 'Completed' });
+    } else if (type === 'shipping charge' || type === 'shipping_charge') {
+      const amount = blankMoney(rec.transaction_amount || rec.shipping_fee);
+      if (!Number.isFinite(amount) || amount === 0) return;
+      orders.push({
+        date, channel: 'Whatnot', item: 'Shipping charge', salePrice: 0,
+        shippingPaid: Math.abs(amount) / 100, customFeeOverride: 0, status: 'Completed',
+      });
+    }
+  });
+  if (!orders.length) return { error: 'No Whatnot order, refund, tip, or shipping rows were found.' };
+  return { format: 'whatnot_orders', orders, warnings, error: null, formatLabel: 'Whatnot weekly orders report' };
+}
+
+function ingestLedgerCsv(text) {
+  const grid = readGrid(String(text || ''));
+  if (grid.unclosedQuote) {
+    return { format: null, orders: [], warnings: [], error: 'CSV format error: detected an unclosed double-quote (").', columnWarnings: [] };
+  }
+  const headers = grid.headers;
+  let parsed = null;
+  if (has(headers, 'transaction_type') && (has(headers, 'commission_fee') || has(headers, 'payment_processing_fee') || has(headers, 'post_coupon_price') || has(headers, 'buyer_paid') || has(headers, 'listing_title'))) {
+    parsed = parseWhatnotOrders(grid);
+  } else if (has(headers, 'item_subtotal') || (has(headers, 'final_value_fee_fixed') || has(headers, 'final_value_fee_variable'))) {
+    parsed = parseEbayTransactions(grid);
+  } else if (has(headers, 'type') && has(headers, 'amount') && (has(headers, 'fees_taxes') || has(headers, 'fees_and_taxes') || has(headers, 'title'))) {
+    parsed = parseEtsyStatement(grid);
+  }
+  if (parsed) {
+    return {
+      ...parsed,
+      orders: parsed.orders || [],
+      columnWarnings: parsed.warnings || [],
+      delimiter: ',',
+      dateConflict: null,
+      unclosedQuote: false,
+    };
+  }
+  const generic = parseCsvWithMeta(text);
+  return { ...generic, format: 'generic', formatLabel: 'Sales ledger', error: null };
+}
+
+
 const SAMPLE_CSV = [
   'Date,Channel,SKU,Item,Qty,Sale Price,Shipping Collected,COGS,Shipping Paid,Ad Spend,Status',
   '2027-01-04,Shopify,SHP-01,Heavyweight Canvas Tote,1,44.00,6.00,12.50,5.20,3.50,Completed',
@@ -684,6 +1187,34 @@ Object.values(CHANNELS).forEach(ch => {
   sChannel.appendChild(opt);
 });
 
+function fillSelect(id, pairs) {
+  const el = document.getElementById(id);
+  pairs.forEach(([value, label]) => {
+    const opt = document.createElement('option');
+    opt.value = value;
+    opt.textContent = label;
+    el.appendChild(opt);
+  });
+}
+fillSelect('whatnotTier', WHATNOT_TIER_LABELS);
+fillSelect('whatnotCategory', WHATNOT_CATEGORY_LABELS);
+
+function readFeeSettings() {
+  return {
+    whatnotTier: document.getElementById('whatnotTier').value,
+    whatnotCategory: document.getElementById('whatnotCategory').value,
+    ebayCategory: document.getElementById('ebayCategory').value,
+    ebayStore: document.getElementById('ebayStore').value,
+    etsyOffsite: document.getElementById('etsyOffsite').value,
+  };
+}
+function applyFeeSettings(settings) {
+  if (!settings) return;
+  ['whatnotTier', 'whatnotCategory', 'ebayCategory', 'ebayStore', 'etsyOffsite'].forEach(id => {
+    if (settings[id] != null) document.getElementById(id).value = settings[id];
+  });
+}
+
 function updateSingle() {
   const res = calculateOrderProfit({
     channel: sChannel.value,
@@ -693,7 +1224,8 @@ function updateSingle() {
     cogs: document.getElementById('sCogs').value,
     shippingPaid: document.getElementById('sShipOut').value,
     adSpend: document.getElementById('sAds').value,
-  });
+    salesTax: document.getElementById('sTax').value,
+  }, readFeeSettings());
   const cls = res.netProfitCents > 0 ? 'pos' : (res.netProfitCents < 0 ? 'neg' : '');
   document.getElementById('singleKpis').innerHTML = [
     ['Gross Collected', formatMoney(res.grossCollectedCents), ''],
@@ -703,8 +1235,11 @@ function updateSingle() {
     ['ROI on Spend', res.hasRoi ? (res.roiPct.toFixed(1) + '%') : 'N/A', res.hasRoi ? cls : ''],
   ].map(([k, v, c]) => '<div class="kpi"><div class="k">' + k + '</div><div class="v ' + c + '">' + v + '</div></div>').join('');
 }
-['sChannel','sQty','sPrice','sShipIn','sCogs','sShipOut','sAds'].forEach(id =>
+['sChannel','sQty','sPrice','sShipIn','sCogs','sShipOut','sAds','sTax'].forEach(id =>
   document.getElementById(id).addEventListener('input', updateSingle)
+);
+['whatnotTier','whatnotCategory','ebayCategory','ebayStore','etsyOffsite'].forEach(id =>
+  document.getElementById(id).addEventListener('change', () => { updateSingle(); invalidateResults(); })
 );
 updateSingle();
 
@@ -768,7 +1303,7 @@ function renderLedgerRows() {
     const marginCell = r.hasMargin ? (r.marginPct.toFixed(1) + '%') : 'N/A';
     return '<tr>'
       + '<td>' + escHtml(r.date) + '</td>'
-      + '<td>' + escHtml(r.channel) + '</td>'
+      + '<td>' + escHtml(r.channelLabel || r.channel) + '</td>'
       + '<td>' + escHtml(r.item) + '</td>'
       + '<td>' + escHtml(r.status) + '</td>'
       + '<td class="num">' + formatMoney(r.grossCollectedCents) + '</td>'
@@ -790,7 +1325,14 @@ function renderLedgerRows() {
 function runBatch() {
   clearError();
   staleBadgeEl.classList.add('hidden');
-  const parsed = parseCsvWithMeta(csvInputEl.value);
+  const parsed = ingestLedgerCsv(csvInputEl.value);
+  if (parsed.error && !parsed.orders?.length) {
+    lastSummary = null;
+    resultsAreaEl.classList.add('hidden');
+    if (IS_PRO) { btnExportCsvEl.disabled = true; btnExportMdEl.disabled = true; }
+    showError(parsed.error);
+    return;
+  }
   if (parsed.unclosedQuote) {
     lastSummary = null;
     resultsAreaEl.classList.add('hidden');
@@ -810,12 +1352,12 @@ function runBatch() {
     lastSummary = null;
     resultsAreaEl.classList.add('hidden');
     if (IS_PRO) { btnExportCsvEl.disabled = true; btnExportMdEl.disabled = true; }
-    showError('No order rows found. Paste a CSV with a header row and at least one data row, or click "Load 2027 Sample Orders".');
+    showError(parsed.error || 'No order rows found. Paste a ledger, or drop an Etsy statement, eBay transaction report, or Whatnot orders report.');
     return;
   }
   const truncated = !IS_PRO && rawOrders.length > FREE_ROW_LIMIT;
   const activeOrders = truncated ? rawOrders.slice(0, FREE_ROW_LIMIT) : rawOrders;
-  lastSummary = summarizeLedger(activeOrders, { taxRatePct: taxRateEl.value });
+  lastSummary = summarizeLedger(activeOrders, { taxRatePct: taxRateEl.value, feeSettings: readFeeSettings() });
   shownRows = 200;
   showWarnings([
     ...(parsed.columnWarnings || []),
@@ -824,21 +1366,29 @@ function runBatch() {
   ]);
 
   resultsAreaEl.classList.remove('hidden');
+  const sourceName = parsed.formatLabel && parsed.format && parsed.format !== 'generic' ? parsed.formatLabel : 'your ledger';
   document.getElementById('previewNotice').textContent = truncated
-    ? 'Free web preview calculated the first ' + FREE_ROW_LIMIT + ' of ' + rawOrders.length + ' orders. Get the Offline Pro Suite ($19) for unlimited rows & exports.'
-    : 'Calculated ' + rawOrders.length + ' order(s) locally in your browser' + (parsed.delimiter === ';' ? ' (semicolon CSV detected).' : '.');
+    ? 'Free preview calculated the first ' + FREE_ROW_LIMIT + ' of ' + rawOrders.length + ' rows from ' + sourceName + '. The $9 workbench keeps the full report, saves it, and exports it.'
+    : 'Calculated ' + rawOrders.length + ' row(s) from ' + sourceName + ' in this browser' + (parsed.delimiter === ';' ? ' (semicolon CSV).' : '.');
 
   const t = lastSummary.totals;
   const cls = t.netProfitCents > 0 ? 'pos' : (t.netProfitCents < 0 ? 'neg' : '');
   const hasOverallMargin = t.netRevenueCents > 0;
   document.getElementById('batchKpis').innerHTML = [
-    ['1099-K Gross Payments', formatMoney(t.gross1099kCents), ''],
+    ['Completed payments', formatMoney(t.gross1099kCents), ''],
     ['Platform & Pay Fees', formatMoney(t.platformFeeCents), ''],
     ['Total COGS', formatMoney(t.cogsCents), ''],
     ['Net Business Profit', formatMoney(t.netProfitCents), cls],
     ['Overall Margin', hasOverallMargin ? (t.overallMarginPct.toFixed(1) + '%') : 'N/A', hasOverallMargin ? cls : ''],
     ['Est. Tax Set-Aside (' + t.taxRatePct + '%)', formatMoney(t.estimatedTaxSetAsideCents), ''],
   ].map(([k, v, c]) => '<div class="kpi"><div class="k">' + k + '</div><div class="v ' + c + '">' + v + '</div></div>').join('');
+
+  const recon = reconcile1099k(lastSummary);
+  document.getElementById('reconcileBox').innerHTML = '<h3>1099-K estimate by platform</h3>'
+    + '<p class="muted">' + escHtml(recon.note) + (recon.totals.overFederalThreshold ? ' This file is over the federal $20,000 and 200-transaction threshold.' : '') + '</p>'
+    + '<div class="table-wrap"><table><thead><tr><th>Platform</th><th class="num">Completed payments</th><th class="num">Est. box 1a</th><th class="num">Gap vs profit</th><th>Why they differ</th></tr></thead><tbody>'
+    + recon.channels.map(c => '<tr><td>' + escHtml(c.label) + '</td><td class="num">' + formatMoney(c.completedGrossCents) + '</td><td class="num">' + formatMoney(c.estimatedBox1aCents) + '</td><td class="num">' + formatMoney(c.gapCents) + '</td><td>' + c.gaps.map(escHtml).join(' ') + '</td></tr>').join('')
+    + '</tbody></table></div>';
 
   document.querySelector('#channelTable tbody').innerHTML = lastSummary.byChannel.map(c =>
     '<tr><td>' + escHtml(c.label) + '</td><td class="num">' + c.orders + '</td><td class="num">' + formatMoney(c.grossCents) + '</td><td class="num">' + formatMoney(c.feesCents) + '</td><td class="num">' + formatMoney(c.cogsCents) + '</td><td class="num ' + (c.netProfitCents >= 0 ? 'pos' : 'neg') + '">' + formatMoney(c.netProfitCents) + '</td></tr>'
@@ -852,7 +1402,25 @@ function runBatch() {
   if (IS_PRO) {
     btnExportCsvEl.disabled = false;
     btnExportMdEl.disabled = false;
+    persistProject();
   }
+}
+
+const STORE_KEY = 'seller-workbench-2027-v1';
+function projectState() {
+  return { version: 1, savedAt: new Date().toISOString(), csv: csvInputEl.value, taxRate: taxRateEl.value, feeSettings: readFeeSettings() };
+}
+function persistProject() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(projectState())); } catch (err) { /* private mode or blocked storage */ }
+}
+function restoreProject(data) {
+  if (!data || data.version !== 1) return false;
+  csvInputEl.value = String(data.csv || '');
+  if (data.taxRate != null) taxRateEl.value = data.taxRate;
+  applyFeeSettings(data.feeSettings);
+  updateSingle();
+  if (String(csvInputEl.value || '').trim()) runBatch();
+  return true;
 }
 
 csvInputEl.addEventListener('input', () => { uploadSeq += 1; invalidateResults(); });
@@ -903,6 +1471,7 @@ function goUpgrade() {
 }
 btnExportCsvEl.addEventListener('click', goUpgrade);
 btnExportMdEl.addEventListener('click', goUpgrade);
+document.getElementById('btnSaveProject').addEventListener('click', goUpgrade);
 </script>
 </body>
 </html>

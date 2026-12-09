@@ -1,23 +1,24 @@
-# 2027 E-Commerce & Reseller All-in-One Command Suite
+# 2027 Seller Profit & Fee Workbench
 
-100% browser-only multi-channel profit, platform fee (Shopify, Etsy, eBay, Amazon, Whatnot, Poshmark, Stripe), and Schedule C / 1099-K tax workbench — plus a 4-in-1 offline suite packager bundling all 4 Shoomaii browser tools.
+Browser-only profit, platform-fee, and 1099-K **estimate** helper for Shopify, Etsy, eBay, Amazon, Whatnot, Poshmark, and Stripe. The paid download is this one file for **$9**. It does not include the import-duty estimator, the Shopify redirect planner, or the invoice chaser.
 
-## Local Test, Build & Package
+## Local test, build, and package
 
 ```bash
 npm test
 npm run package
 ```
 
-- Free web preview: `public/index.html` (deploy via `npx wrangler deploy`)
-- Paid 4-in-1 ZIP bundle: `release/2027-ecommerce-reseller-command-suite.zip` (gitignored; upload to Etsy, Gumroad, and Payhip)
-- Copy-paste marketplace listings: [`LISTINGS_ETSY_GUMROAD_PAYHIP.md`](./LISTINGS_ETSY_GUMROAD_PAYHIP.md)
+- Free preview: `public/index.html` (deploy with `npx wrangler deploy`)
+- Paid ZIP: `release/2027-seller-profit-fee-workbench.zip` (gitignored)
+- Listing copy: [`LISTINGS_ETSY_GUMROAD_PAYHIP.md`](./LISTINGS_ETSY_GUMROAD_PAYHIP.md)
+- Launch steps: [`LAUNCH.md`](./LAUNCH.md)
 
 ## Release settings
 
-- Checkout URL, one place: `checkoutUrl` in [`suite.config.json`](./suite.config.json). `npm run build` bakes it into the free page. Leave it `""` until the Payhip product exists; the page then says "Buy link coming soon" and the unlock buttons scroll to that note. `SUITE_CHECKOUT_URL`, when set, overrides the file. The value must be an `https://` or `mailto:` URL, and the build rejects placeholders such as `XXXX`.
-- `SUPPORT_EMAIL` (package): optional support address printed in the ZIP's START-HERE, README and LICENSE. No personal address is baked in when it is unset.
-- Launch steps: [`LAUNCH.md`](./LAUNCH.md).
-- The ZIP also needs `../us-import-duty-estimator/release/us-import-duty-estimator-pro.html` and the Pro builds of the Shopify planner and invoice chaser next to this repo.
+- Checkout URL, one place: `checkoutUrl` in [`suite.config.json`](./suite.config.json). `npm run build` bakes it into the free page. Leave it `""` until the Payhip product exists; the page then says "Buy link coming soon". `SUITE_CHECKOUT_URL`, when set, overrides the file.
+- `SUPPORT_EMAIL` (package): optional support address in the ZIP. When it is unset, buyers are told to reply to the receipt.
 
-Fee estimates (US, checked 2026-12-03): eBay 13.6% of the total incl. shipping, $0.30 per order at $10 or less or $0.40 above; Whatnot 8% of the item price plus 2.9% + $0.30 of the order; Etsy 6.5% + 3% + $0.25 + $0.20 listing, Offsite Ads 15% capped at $100; Poshmark $2.95 under $15, 20% at $15+. Unknown channels fall back to 2.9% + $0.30 with a warning.
+The free preview calculates a single item with no row limit and the first 15 ledger rows. The $9 file keeps every row, saves the ledger in the browser and in a project file, and downloads the accountant CSV and Schedule C helper.
+
+Fee estimates (US, rechecked 2026-12-09): Etsy 6.5% plus 3% + $0.25 processing, and processing includes sales tax; Offsite Ads 15% or 12% after $10k, cap $100. eBay most categories 13.6% up to $7,500 (12.7% up to $2,500 with a Basic store or above), $0.30 at $10 or less else $0.40. Whatnot commission follows the US tier card from September 21, 2026, plus 2.9% + $0.30. Poshmark $2.95 under $15, 20% at $15+. Unknown channels fall back to 2.9% + $0.30 with a warning. An imported Etsy, eBay, or Whatnot report, or a Platform Fee column, replaces the estimate.

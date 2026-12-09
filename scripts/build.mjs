@@ -4,15 +4,20 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
-const rawEngineSource = fs.readFileSync(path.join(rootDir, 'src', 'engine.mjs'), 'utf8')
-  .replace(/^export\s+/gm, '')
-  .replace(/<\/script/gi, '<\\/script');
-
-const proMarkerIdx = rawEngineSource.indexOf('// __PRO_EXPORTS_START__');
+function loadModule(name) {
+  return fs.readFileSync(path.join(rootDir, 'src', name), 'utf8')
+    .replace(/^export\s+/gm, '')
+    .replace(/^import\s+.*$/gm, '')
+    .replace(/<\/script/gi, '<\\/script');
+}
+const engineSource = loadModule('engine.mjs');
+const importSource = loadModule('imports.mjs');
+const proMarkerIdx = engineSource.indexOf('// __PRO_EXPORTS_START__');
 if (proMarkerIdx === -1) {
   throw new Error('Missing // __PRO_EXPORTS_START__ marker in src/engine.mjs');
 }
-const freeEngineSource = rawEngineSource.slice(0, proMarkerIdx).trim();
+const freeEngineSource = `${engineSource.slice(0, proMarkerIdx).trim()}\n${importSource}`;
+const rawEngineSource = `${engineSource}\n${importSource}`;
 
 // The only checkout setting is checkoutUrl in suite.config.json.
 // SUITE_CHECKOUT_URL overrides that file when the variable is set (including to an empty string).
@@ -47,8 +52,8 @@ const CHECKOUT_URL = escAttr(RAW_CHECKOUT_URL);
 
 function renderHtml({ isPro }) {
   const title = isPro
-    ? '2027 Multi-Channel Seller Profit, Fee & 1099-K Tax Workbench (Offline Pro)'
-    : '2027 Multi-Channel Seller Profit, Fee & 1099-K Tax Workbench — Free Preview';
+    ? '2027 Seller Profit & Fee Workbench (Offline)'
+    : '2027 Seller Profit & Fee Workbench — Free Preview';
   const engineCode = isPro ? rawEngineSource : freeEngineSource;
 
   return `<!doctype html>
@@ -107,8 +112,8 @@ function renderHtml({ isPro }) {
 <body>
 <header>
   <div class="wrap">
-    <h1>2027 Multi-Channel Seller Profit, Fee &amp; 1099-K Tax Workbench <span class="badge">${isPro ? 'OFFLINE PRO' : 'FREE PREVIEW'}</span></h1>
-    <p>100% browser-only P&amp;L, platform fee calculator (Shopify, Etsy, eBay, Amazon, Whatnot, Poshmark, Stripe), and Schedule C / 1099-K reconciler. Zero cloud uploads. Zero broken spreadsheet formulas.</p>
+    <h1>2027 Seller Profit &amp; Fee Workbench <span class="badge">${isPro ? 'OFFLINE' : 'FREE PREVIEW'}</span></h1>
+    <p>Browser-only profit, platform fees, and a 1099-K estimate helper for Shopify, Etsy, eBay, Amazon, Whatnot, Poshmark, and Stripe. Nothing is uploaded. Fee figures are estimates unless you import a platform report.</p>
   </div>
 </header>
 
@@ -124,13 +129,39 @@ function renderHtml({ isPro }) {
       <div><label for="sCogs">COGS, all units ($)</label><input id="sCogs" type="number" min="0" step="0.01" value="11.00"/></div>
       <div><label for="sShipOut">Shipping Label Paid ($)</label><input id="sShipOut" type="number" min="0" step="0.01" value="5.40"/></div>
       <div><label for="sAds">Ad / Promoted Spend ($)</label><input id="sAds" type="number" min="0" step="0.01" value="2.00"/></div>
+      <div><label for="sTax">Sales Tax Collected ($)</label><input id="sTax" type="number" min="0" step="0.01" value="0.00"/></div>
     </div>
+    <details style="margin-top:12px;">
+      <summary style="cursor:pointer;font-weight:600;">Fee settings (US estimates)</summary>
+      <p class="muted">Whatnot tiers are the US card in effect since September 21, 2026. eBay rates follow the public final-value-fee tables. Etsy Offsite Ads are 15% until a shop has passed $10,000 in a 365-day period, then 12%, capped at $100. A Platform Fee column or an imported report replaces these estimates.</p>
+      <div class="grid">
+        <div><label for="whatnotTier">Whatnot tier</label><select id="whatnotTier"></select></div>
+        <div><label for="whatnotCategory">Whatnot category</label><select id="whatnotCategory"></select></div>
+        <div><label for="ebayCategory">eBay category</label><select id="ebayCategory">
+          <option value="most">Most categories (13.6% / 12.7% with a full store)</option>
+          <option value="books">Books, movies, music (15.3%)</option>
+          <option value="cards">Trading cards (13.25% / 12.35% with a full store)</option>
+          <option value="coins">Coins, except bullion</option>
+          <option value="jewelry">Jewelry (15%, or 13% with a full store)</option>
+        </select></div>
+        <div><label for="ebayStore">eBay store</label><select id="ebayStore">
+          <option value="none">No store</option>
+          <option value="starter">Starter (same final value fees as no store)</option>
+          <option value="basic">Basic, Premium, Anchor, or Enterprise</option>
+        </select></div>
+        <div><label for="etsyOffsite">Etsy Offsite Ads</label><select id="etsyOffsite">
+          <option value="off">Off</option>
+          <option value="15">15% (shop under $10k)</option>
+          <option value="12">12% (shop has passed $10k)</option>
+        </select></div>
+      </div>
+    </details>
     <div class="kpis" id="singleKpis"></div>
   </section>
 
   <section class="card">
-    <h2>2. Full-Year Sales Ledger &amp; 1099-K / Schedule C Reconciler</h2>
-    <p class="muted">Drop or paste your multi-channel sales CSV (Shopify, Etsy, eBay, Amazon, Whatnot, Poshmark). Supports comma or semicolon CSVs and US/EU number formats. Columns: <code>Date, Channel, SKU, Item, Qty, Sale Price, Shipping Collected, COGS, Shipping Paid, Ad Spend, Status</code>. Money columns are totals for the row (all units), not per-unit prices. Add a <code>Platform Fee</code> column to use your real fees instead of the built-in estimates.</p>
+    <h2>2. Sales Ledger and 1099-K Estimate</h2>
+    <p class="muted">Paste your own ledger, or drop an Etsy monthly statement, an eBay transaction report, or a Whatnot weekly orders report. On those reports the fees already charged are used instead of the estimates. Your own ledger columns: <code>Date, Channel, SKU, Item, Qty, Sale Price, Shipping Collected, Sales Tax, COGS, Shipping Paid, Ad Spend, Status</code>. Add <code>Platform Fee</code> when you know the exact fee. Money columns are totals for the row.</p>
     <div class="btn-row" style="margin-bottom:10px;">
       <input type="file" id="csvFile" accept=".csv,text/csv" style="max-width:280px;"/>
       <button type="button" class="btn" id="btnSample">Load 2027 Sample Orders</button>
@@ -138,17 +169,20 @@ function renderHtml({ isPro }) {
     </div>
     <textarea id="csvInput" placeholder="Paste CSV rows here or click Load 2027 Sample Orders..."></textarea>
     <div class="btn-row">
-      <button type="button" class="btn btn-primary" id="btnRun">Calculate 2027 P&amp;L &amp; 1099-K Summary</button>
-      <button type="button" class="btn ${isPro ? '' : 'btn-upgrade'}" id="btnExportCsv" ${isPro ? 'disabled' : ''}>${isPro ? 'Download Accountant Ledger CSV' : 'Unlock CSV Export (Pro Suite)'}</button>
-      <button type="button" class="btn ${isPro ? '' : 'btn-upgrade'}" id="btnExportMd" ${isPro ? 'disabled' : ''}>${isPro ? 'Download Schedule C Runbook (.md)' : 'Unlock Tax Runbook (Pro Suite)'}</button>
+      <button type="button" class="btn btn-primary" id="btnRun">Calculate profit and 1099-K estimate</button>
+      <button type="button" class="btn ${isPro ? '' : 'btn-upgrade'}" id="btnExportCsv" ${isPro ? 'disabled' : ''}>${isPro ? 'Download Accountant Ledger CSV' : 'Unlock CSV Export ($9)'}</button>
+      <button type="button" class="btn ${isPro ? '' : 'btn-upgrade'}" id="btnExportMd" ${isPro ? 'disabled' : ''}>${isPro ? 'Download Schedule C helper (.md)' : 'Unlock Schedule C helper ($9)'}</button>
+      <button type="button" class="btn ${isPro ? '' : 'btn-upgrade'}" id="btnSaveProject">${isPro ? 'Save project file' : 'Unlock save ($9)'}</button>
+      ${isPro ? '<label class="btn" style="margin:0;">Load project file<input type="file" id="projectFile" accept="application/json,.json" style="display:none"/></label>' : ''}
     </div>
     <div id="batchError" class="alert alert-error hidden" role="alert"></div>
     <div id="batchWarn" class="alert alert-warn hidden" role="status"></div>
-    <div id="staleBadge" class="alert alert-warn hidden" role="status">Inputs changed since your last calculation. Click <strong>Calculate 2027 P&amp;L &amp; 1099-K Summary</strong> to refresh results and re-enable exports.</div>
+    <div id="staleBadge" class="alert alert-warn hidden" role="status">Inputs changed since your last calculation. Click <strong>Calculate profit and 1099-K estimate</strong> to refresh.</div>
 
     <div id="resultsArea" class="hidden">
       <div id="previewNotice" class="muted" style="margin-top:10px;"></div>
       <div class="kpis" id="batchKpis"></div>
+      <div id="reconcileBox"></div>
       <h3>Channel Breakdown</h3>
       <div class="table-wrap"><table id="channelTable"><thead><tr><th>Channel</th><th class="num">Orders</th><th class="num">Gross Sales</th><th class="num">Platform Fees</th><th class="num">COGS</th><th class="num">Net Profit</th></tr></thead><tbody></tbody></table></div>
       <h3 style="margin-top:18px;">Monthly P&amp;L</h3>
@@ -164,11 +198,11 @@ function renderHtml({ isPro }) {
     ${isPro ? '' : `
     <div class="banner" id="suiteBanner">
       <div>
-        <strong style="font-size:16px;">Get the Full 4-in-1 2027 E-Commerce &amp; Reseller Command Suite ($19 One-Time)</strong>
-        <p>Unlocks unlimited CSV rows + 1-click Accountant CSV &amp; Schedule C Tax Runbook exports — PLUS 3 bonus offline apps: <strong>US Import Duty &amp; Landed Cost Estimator</strong>, <strong>Shopify Redirect Restore Planner</strong>, and <strong>Overdue-Invoice Chaser</strong> + starter CSV templates for Excel or Google Sheets. $19 once, no subscription.${RAW_CHECKOUT_URL ? '' : ' The $19 buy link is not on this page yet.'}</p>
+        <strong style="font-size:16px;">Get the 2027 Seller Profit &amp; Fee Workbench ($9 once)</strong>
+        <p>The free preview calculates one item with no limit and the first 15 ledger rows, including a peek at an imported Etsy, eBay, or Whatnot report. $9 once unlocks the full report, saves the ledger in this browser and in a project file, and downloads the accountant CSV and Schedule C helper.${RAW_CHECKOUT_URL ? '' : ' The $9 buy link is not on this page yet.'}</p>
       </div>
       ${RAW_CHECKOUT_URL
-        ? `<a class="btn btn-light" id="btnBuySuite" href="${CHECKOUT_URL}" ${RAW_CHECKOUT_URL.startsWith('http') ? 'target="_blank" rel="noopener"' : ''}>Get 4-in-1 Suite ($19)</a>`
+        ? `<a class="btn btn-light" id="btnBuySuite" href="${CHECKOUT_URL}" ${RAW_CHECKOUT_URL.startsWith('http') ? 'target="_blank" rel="noopener"' : ''}>Get the Workbench ($9)</a>`
         : '<span class="btn btn-light" id="btnBuySuite" aria-disabled="true" style="opacity:.72;cursor:default;">Buy link coming soon</span>'}
     </div>
     `}
@@ -203,6 +237,34 @@ Object.values(CHANNELS).forEach(ch => {
   sChannel.appendChild(opt);
 });
 
+function fillSelect(id, pairs) {
+  const el = document.getElementById(id);
+  pairs.forEach(([value, label]) => {
+    const opt = document.createElement('option');
+    opt.value = value;
+    opt.textContent = label;
+    el.appendChild(opt);
+  });
+}
+fillSelect('whatnotTier', WHATNOT_TIER_LABELS);
+fillSelect('whatnotCategory', WHATNOT_CATEGORY_LABELS);
+
+function readFeeSettings() {
+  return {
+    whatnotTier: document.getElementById('whatnotTier').value,
+    whatnotCategory: document.getElementById('whatnotCategory').value,
+    ebayCategory: document.getElementById('ebayCategory').value,
+    ebayStore: document.getElementById('ebayStore').value,
+    etsyOffsite: document.getElementById('etsyOffsite').value,
+  };
+}
+function applyFeeSettings(settings) {
+  if (!settings) return;
+  ['whatnotTier', 'whatnotCategory', 'ebayCategory', 'ebayStore', 'etsyOffsite'].forEach(id => {
+    if (settings[id] != null) document.getElementById(id).value = settings[id];
+  });
+}
+
 function updateSingle() {
   const res = calculateOrderProfit({
     channel: sChannel.value,
@@ -212,7 +274,8 @@ function updateSingle() {
     cogs: document.getElementById('sCogs').value,
     shippingPaid: document.getElementById('sShipOut').value,
     adSpend: document.getElementById('sAds').value,
-  });
+    salesTax: document.getElementById('sTax').value,
+  }, readFeeSettings());
   const cls = res.netProfitCents > 0 ? 'pos' : (res.netProfitCents < 0 ? 'neg' : '');
   document.getElementById('singleKpis').innerHTML = [
     ['Gross Collected', formatMoney(res.grossCollectedCents), ''],
@@ -222,8 +285,11 @@ function updateSingle() {
     ['ROI on Spend', res.hasRoi ? (res.roiPct.toFixed(1) + '%') : 'N/A', res.hasRoi ? cls : ''],
   ].map(([k, v, c]) => '<div class="kpi"><div class="k">' + k + '</div><div class="v ' + c + '">' + v + '</div></div>').join('');
 }
-['sChannel','sQty','sPrice','sShipIn','sCogs','sShipOut','sAds'].forEach(id =>
+['sChannel','sQty','sPrice','sShipIn','sCogs','sShipOut','sAds','sTax'].forEach(id =>
   document.getElementById(id).addEventListener('input', updateSingle)
+);
+['whatnotTier','whatnotCategory','ebayCategory','ebayStore','etsyOffsite'].forEach(id =>
+  document.getElementById(id).addEventListener('change', () => { updateSingle(); invalidateResults(); })
 );
 updateSingle();
 
@@ -287,7 +353,7 @@ function renderLedgerRows() {
     const marginCell = r.hasMargin ? (r.marginPct.toFixed(1) + '%') : 'N/A';
     return '<tr>'
       + '<td>' + escHtml(r.date) + '</td>'
-      + '<td>' + escHtml(r.channel) + '</td>'
+      + '<td>' + escHtml(r.channelLabel || r.channel) + '</td>'
       + '<td>' + escHtml(r.item) + '</td>'
       + '<td>' + escHtml(r.status) + '</td>'
       + '<td class="num">' + formatMoney(r.grossCollectedCents) + '</td>'
@@ -309,7 +375,14 @@ function renderLedgerRows() {
 function runBatch() {
   clearError();
   staleBadgeEl.classList.add('hidden');
-  const parsed = parseCsvWithMeta(csvInputEl.value);
+  const parsed = ingestLedgerCsv(csvInputEl.value);
+  if (parsed.error && !parsed.orders?.length) {
+    lastSummary = null;
+    resultsAreaEl.classList.add('hidden');
+    if (IS_PRO) { btnExportCsvEl.disabled = true; btnExportMdEl.disabled = true; }
+    showError(parsed.error);
+    return;
+  }
   if (parsed.unclosedQuote) {
     lastSummary = null;
     resultsAreaEl.classList.add('hidden');
@@ -329,12 +402,12 @@ function runBatch() {
     lastSummary = null;
     resultsAreaEl.classList.add('hidden');
     if (IS_PRO) { btnExportCsvEl.disabled = true; btnExportMdEl.disabled = true; }
-    showError('No order rows found. Paste a CSV with a header row and at least one data row, or click "Load 2027 Sample Orders".');
+    showError(parsed.error || 'No order rows found. Paste a ledger, or drop an Etsy statement, eBay transaction report, or Whatnot orders report.');
     return;
   }
   const truncated = !IS_PRO && rawOrders.length > FREE_ROW_LIMIT;
   const activeOrders = truncated ? rawOrders.slice(0, FREE_ROW_LIMIT) : rawOrders;
-  lastSummary = summarizeLedger(activeOrders, { taxRatePct: taxRateEl.value });
+  lastSummary = summarizeLedger(activeOrders, { taxRatePct: taxRateEl.value, feeSettings: readFeeSettings() });
   shownRows = 200;
   showWarnings([
     ...(parsed.columnWarnings || []),
@@ -343,21 +416,29 @@ function runBatch() {
   ]);
 
   resultsAreaEl.classList.remove('hidden');
+  const sourceName = parsed.formatLabel && parsed.format && parsed.format !== 'generic' ? parsed.formatLabel : 'your ledger';
   document.getElementById('previewNotice').textContent = truncated
-    ? 'Free web preview calculated the first ' + FREE_ROW_LIMIT + ' of ' + rawOrders.length + ' orders. Get the Offline Pro Suite ($19) for unlimited rows & exports.'
-    : 'Calculated ' + rawOrders.length + ' order(s) locally in your browser' + (parsed.delimiter === ';' ? ' (semicolon CSV detected).' : '.');
+    ? 'Free preview calculated the first ' + FREE_ROW_LIMIT + ' of ' + rawOrders.length + ' rows from ' + sourceName + '. The $9 workbench keeps the full report, saves it, and exports it.'
+    : 'Calculated ' + rawOrders.length + ' row(s) from ' + sourceName + ' in this browser' + (parsed.delimiter === ';' ? ' (semicolon CSV).' : '.');
 
   const t = lastSummary.totals;
   const cls = t.netProfitCents > 0 ? 'pos' : (t.netProfitCents < 0 ? 'neg' : '');
   const hasOverallMargin = t.netRevenueCents > 0;
   document.getElementById('batchKpis').innerHTML = [
-    ['1099-K Gross Payments', formatMoney(t.gross1099kCents), ''],
+    ['Completed payments', formatMoney(t.gross1099kCents), ''],
     ['Platform & Pay Fees', formatMoney(t.platformFeeCents), ''],
     ['Total COGS', formatMoney(t.cogsCents), ''],
     ['Net Business Profit', formatMoney(t.netProfitCents), cls],
     ['Overall Margin', hasOverallMargin ? (t.overallMarginPct.toFixed(1) + '%') : 'N/A', hasOverallMargin ? cls : ''],
     ['Est. Tax Set-Aside (' + t.taxRatePct + '%)', formatMoney(t.estimatedTaxSetAsideCents), ''],
   ].map(([k, v, c]) => '<div class="kpi"><div class="k">' + k + '</div><div class="v ' + c + '">' + v + '</div></div>').join('');
+
+  const recon = reconcile1099k(lastSummary);
+  document.getElementById('reconcileBox').innerHTML = '<h3>1099-K estimate by platform</h3>'
+    + '<p class="muted">' + escHtml(recon.note) + (recon.totals.overFederalThreshold ? ' This file is over the federal $20,000 and 200-transaction threshold.' : '') + '</p>'
+    + '<div class="table-wrap"><table><thead><tr><th>Platform</th><th class="num">Completed payments</th><th class="num">Est. box 1a</th><th class="num">Gap vs profit</th><th>Why they differ</th></tr></thead><tbody>'
+    + recon.channels.map(c => '<tr><td>' + escHtml(c.label) + '</td><td class="num">' + formatMoney(c.completedGrossCents) + '</td><td class="num">' + formatMoney(c.estimatedBox1aCents) + '</td><td class="num">' + formatMoney(c.gapCents) + '</td><td>' + c.gaps.map(escHtml).join(' ') + '</td></tr>').join('')
+    + '</tbody></table></div>';
 
   document.querySelector('#channelTable tbody').innerHTML = lastSummary.byChannel.map(c =>
     '<tr><td>' + escHtml(c.label) + '</td><td class="num">' + c.orders + '</td><td class="num">' + formatMoney(c.grossCents) + '</td><td class="num">' + formatMoney(c.feesCents) + '</td><td class="num">' + formatMoney(c.cogsCents) + '</td><td class="num ' + (c.netProfitCents >= 0 ? 'pos' : 'neg') + '">' + formatMoney(c.netProfitCents) + '</td></tr>'
@@ -371,7 +452,25 @@ function runBatch() {
   if (IS_PRO) {
     btnExportCsvEl.disabled = false;
     btnExportMdEl.disabled = false;
+    persistProject();
   }
+}
+
+const STORE_KEY = 'seller-workbench-2027-v1';
+function projectState() {
+  return { version: 1, savedAt: new Date().toISOString(), csv: csvInputEl.value, taxRate: taxRateEl.value, feeSettings: readFeeSettings() };
+}
+function persistProject() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(projectState())); } catch (err) { /* private mode or blocked storage */ }
+}
+function restoreProject(data) {
+  if (!data || data.version !== 1) return false;
+  csvInputEl.value = String(data.csv || '');
+  if (data.taxRate != null) taxRateEl.value = data.taxRate;
+  applyFeeSettings(data.feeSettings);
+  updateSingle();
+  if (String(csvInputEl.value || '').trim()) runBatch();
+  return true;
 }
 
 csvInputEl.addEventListener('input', () => { uploadSeq += 1; invalidateResults(); });
@@ -413,7 +512,28 @@ btnExportCsvEl.addEventListener('click', () => {
 });
 btnExportMdEl.addEventListener('click', () => {
   if (lastSummary) downloadFile('2027-schedule-c-tax-runbook.md', toScheduleCRunbook(lastSummary), 'text/markdown;charset=utf-8');
-});` : `
+});
+document.getElementById('btnSaveProject').addEventListener('click', () => {
+  persistProject();
+  downloadFile('seller-workbench-project.json', JSON.stringify(projectState(), null, 2), 'application/json');
+});
+document.getElementById('projectFile').addEventListener('change', async e => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (!restoreProject(data)) showError('That file is not a workbench project.');
+  } catch (err) {
+    showError('Could not read the project file.');
+  } finally {
+    e.target.value = '';
+  }
+});
+try {
+  const saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+  if (saved) restoreProject(saved);
+} catch (err) { /* ignore a damaged saved ledger */ }
+` : `
 function scrollToUpgrade() {
   const banner = document.getElementById('suiteBanner');
   if (!banner) return;
@@ -427,7 +547,8 @@ function goUpgrade() {
   else window.location.href = CHECKOUT_URL;
 }
 btnExportCsvEl.addEventListener('click', goUpgrade);
-btnExportMdEl.addEventListener('click', goUpgrade);`}
+btnExportMdEl.addEventListener('click', goUpgrade);
+document.getElementById('btnSaveProject').addEventListener('click', goUpgrade);`}
 </script>
 </body>
 </html>`;
