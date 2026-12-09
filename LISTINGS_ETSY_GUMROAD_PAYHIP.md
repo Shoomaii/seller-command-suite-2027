@@ -24,10 +24,10 @@ The **2027 Seller Profit & Fee Workbench** is one offline HTML file for **$9 onc
 
 ### What you can do
 
-- Check one sale on Shopify, Etsy, eBay, Amazon, Whatnot, Poshmark, or Stripe. Change the Whatnot tier and category (US card in effect since September 21, 2026), the eBay category and store level, and Etsy Offsite Ads at 12% or 15%.
-- Drop an **Etsy monthly statement**, an **eBay transaction report**, or a **Whatnot weekly orders report**. The workbench uses the fees in the file instead of a guess.
+- Check one sale on Shopify, Etsy, eBay, Amazon, Whatnot, Poshmark, or Stripe. Change the Whatnot tier and category (US card in effect since September 21, 2026), the eBay category and store level, and the Etsy Offsite Ads rate (12% or 15%). That Offsite rate applies only to orders attributed to Offsite Ads.
+- Drop an **eBay transaction report** or a **Whatnot weekly orders report**. The workbench uses the fees in the file instead of a guess. eBay's own help page describes that report but does not publish the CSV column names; the columns used here are the ones sellers list in eBay Community posts. **Etsy monthly statement import is beta, unverified format**, until a real Etsy export confirms the columns.
 - Or paste your own sales CSV. Add a Sales Tax column when processing fees include tax, and a Platform Fee column when you already know the fee.
-- See channel totals, a monthly P&L, and a **1099-K estimate**: completed payments versus a platform-style gross, with refunds, shipping, sales tax, and fees called out. For 2026, a marketplace must issue Form 1099-K only above $20,000 and 200 transactions. This file is a helper, not a tax form.
+- See channel totals, a monthly P&L, and a **1099-K estimate**: completed payments versus a platform-style gross, with refunds, shipping, sales tax, and fees called out. For 2026, a payment app or online marketplace must file Form 1099-K only when gross payments exceed $20,000 and the number of transactions exceeds 200. Payment-card payments have no minimum. A platform may still send a form below that threshold, and some states use a lower one. This file is an estimate, not a tax form.
 - Save the ledger in the browser, or save and load a project file. Download an accountant CSV and a Schedule C helper.
 
 Fee figures are US bookkeeping estimates checked in December 2026. Confirm a filing with a CPA.

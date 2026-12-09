@@ -325,8 +325,25 @@ test('fee settings cover Whatnot tiers, eBay category and store, Etsy Offsite 12
     1500 + 40,
   );
 
-  const offsite12 = calculateOrderProfit({ channel: 'Etsy', salePrice: 100 }, { etsyOffsite: '12' });
+  assert.equal(
+    calculateOrderProfit({ channel: 'Etsy', salePrice: 100 }, { etsyOffsite: '12' }).platformFeeCents,
+    650 + 300 + 25 + 20,
+  );
+  const offsite12 = calculateOrderProfit({ channel: 'Etsy Offsite', salePrice: 100 }, { etsyOffsite: '12' });
   assert.equal(offsite12.platformFeeCents, 650 + 300 + 25 + 20 + 1200);
+  assert.match(offsite12.channelLabel, /12%/);
+  assert.match(
+    calculateOrderProfit({ channel: 'Whatnot', salePrice: 10 }, { whatnotTier: 'tier1', whatnotCategory: 'fashion' }).channelLabel,
+    /7% of item/,
+  );
+  assert.match(
+    calculateOrderProfit({ channel: 'eBay', salePrice: 10 }, { ebayStore: 'basic' }).channelLabel,
+    /12\.7%/,
+  );
+  assert.equal(
+    calculateOrderProfit({ channel: 'eBay', salePrice: 10, feeSource: 'import', customFeeOverride: 1 }).channelLabel,
+    'eBay (fees from the file)',
+  );
 
   const plain = calculateOrderProfit({ channel: 'Etsy', salePrice: 34, shippingCollected: 5 });
   const taxed = calculateOrderProfit({ channel: 'Etsy', salePrice: 34, shippingCollected: 5, salesTax: 2 });

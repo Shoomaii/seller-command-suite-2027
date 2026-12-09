@@ -133,7 +133,7 @@ function renderHtml({ isPro }) {
     </div>
     <details style="margin-top:12px;">
       <summary style="cursor:pointer;font-weight:600;">Fee settings (US estimates)</summary>
-      <p class="muted">Whatnot tiers are the US card in effect since September 21, 2026. eBay rates follow the public final-value-fee tables. Etsy Offsite Ads are 15% until a shop has passed $10,000 in a 365-day period, then 12%, capped at $100. A Platform Fee column or an imported report replaces these estimates.</p>
+      <p class="muted">Whatnot tiers are the US card in effect since September 21, 2026. eBay rates follow the public final-value-fee tables. Etsy Offsite Ads are 15% until a shop has passed $10,000 in a 365-day period, then 12%, capped at $100, and only on orders attributed to those ads. A Platform Fee column or an imported report replaces these estimates.</p>
       <div class="grid">
         <div><label for="whatnotTier">Whatnot tier</label><select id="whatnotTier"></select></div>
         <div><label for="whatnotCategory">Whatnot category</label><select id="whatnotCategory"></select></div>
@@ -151,8 +151,8 @@ function renderHtml({ isPro }) {
         </select></div>
         <div><label for="etsyOffsite">Etsy Offsite Ads</label><select id="etsyOffsite">
           <option value="off">Off</option>
-          <option value="15">15% (shop under $10k)</option>
-          <option value="12">12% (shop has passed $10k)</option>
+          <option value="15">15% on ad-attributed orders (shop under $10k)</option>
+          <option value="12">12% on ad-attributed orders (shop has passed $10k)</option>
         </select></div>
       </div>
     </details>
@@ -258,11 +258,19 @@ function readFeeSettings() {
     etsyOffsite: document.getElementById('etsyOffsite').value,
   };
 }
+function refreshChannelOptionLabels() {
+  const settings = readFeeSettings();
+  for (const opt of sChannel.options) {
+    opt.textContent = calculateOrderProfit({ channel: opt.value, salePrice: 1 }, settings).channelLabel;
+  }
+}
+
 function applyFeeSettings(settings) {
   if (!settings) return;
   ['whatnotTier', 'whatnotCategory', 'ebayCategory', 'ebayStore', 'etsyOffsite'].forEach(id => {
     if (settings[id] != null) document.getElementById(id).value = settings[id];
   });
+  refreshChannelOptionLabels();
 }
 
 function updateSingle() {
@@ -289,8 +297,9 @@ function updateSingle() {
   document.getElementById(id).addEventListener('input', updateSingle)
 );
 ['whatnotTier','whatnotCategory','ebayCategory','ebayStore','etsyOffsite'].forEach(id =>
-  document.getElementById(id).addEventListener('change', () => { updateSingle(); invalidateResults(); })
+  document.getElementById(id).addEventListener('change', () => { refreshChannelOptionLabels(); updateSingle(); invalidateResults(); })
 );
+refreshChannelOptionLabels();
 updateSingle();
 
 let lastSummary = null;

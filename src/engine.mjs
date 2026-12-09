@@ -223,6 +223,50 @@ function marginalFee(amount, pct, cap, overPct) {
   return Math.round(Math.min(amount, cap) * pct + Math.max(0, amount - cap) * overPct);
 }
 
+function pctLabel(rate) {
+  const n = Math.round(rate * 10000) / 100;
+  return `${n}%`;
+}
+
+const WHATNOT_TIER_SHORT = {
+  standard: 'Standard', tier1: 'Tier 1', tier2: 'Tier 2', tier3: 'Tier 3', tier4: 'Tier 4', tier5: 'Tier 5', tier6: 'Tier 6',
+};
+
+/** Result-table label. Imported rows stay neutral so a file fee is not described as a rate. */
+export function describeChannel(channelId, feeSettings, order = {}) {
+  const settings = normalizeFeeSettings(feeSettings);
+  const spec = CHANNELS[channelId] || CHANNELS.stripe_direct;
+  if (order.feeSource === 'import') {
+    if (channelId === 'etsy_offsite_15' || order.offsiteAds === true) return 'Etsy (Offsite Ads, fees from the file)';
+    if (channelId === 'etsy') return 'Etsy (fees from the file)';
+    if (channelId === 'ebay') return 'eBay (fees from the file)';
+    if (channelId === 'whatnot') return 'Whatnot (fees from the file)';
+    const plain = spec.label.split('(')[0].trim();
+    return plain;
+  }
+  if (channelId === 'whatnot') {
+    const rate = WHATNOT_US_RATES[settings.whatnotTier][settings.whatnotCategory];
+    return `Whatnot ${WHATNOT_TIER_SHORT[settings.whatnotTier]} / ${settings.whatnotCategory} (${pctLabel(rate)} of item + 2.9% + $0.30)`;
+  }
+  if (channelId === 'ebay') {
+    const text = {
+      most: settings.ebayStore === 'basic' ? 'most categories, full store, 12.7% up to $2,500' : 'most categories, 13.6% up to $7,500',
+      books: settings.ebayStore === 'basic' ? 'books, movies and music, full store, 15.3% up to $2,500' : 'books, movies and music, 15.3% up to $7,500',
+      cards: settings.ebayStore === 'basic' ? 'trading cards, full store, 12.35% up to $2,500' : 'trading cards, 13.25% up to $7,500',
+      coins: settings.ebayStore === 'basic' ? 'coins except bullion, full store, 9% up to $4,000' : 'coins except bullion, 13.25% up to $7,500',
+      jewelry: settings.ebayStore === 'basic' ? 'jewelry, full store, 13% up to $5,000' : 'jewelry, 15% up to $5,000',
+    }[settings.ebayCategory];
+    return `eBay (${text})`;
+  }
+  if (channelId === 'etsy' || channelId === 'etsy_offsite_15') {
+    const attributed = channelId === 'etsy_offsite_15' || order.offsiteAds === true;
+    if (!attributed) return 'Etsy (6.5% + 3% + $0.25 + $0.20 listing)';
+    const rate = settings.etsyOffsite === '12' ? '12%' : '15%';
+    return `Etsy + Offsite Ads (${rate}, cap $100, ad-attributed orders only)`;
+  }
+  return spec.label;
+}
+
 function ebayFeeCents(amount, settings) {
   const storeBasic = settings.ebayStore === 'basic';
   const perOrder = amount <= 1000 ? 30 : 40;
@@ -274,9 +318,12 @@ export function calculateOrderProfit(order, feeSettings) {
 
   const grossCollectedCents = saleCents + shipCollectedCents;
   let platformFeeCents = 0;
+  // Offsite Ads apply only to orders marked as ad-attributed, not to every Etsy sale.
+  const adAttributed = channelId === 'etsy_offsite_15' || order.offsiteAds === true;
   let offsiteRate = 0;
-  if (channelId === 'etsy_offsite_15') offsiteRate = settings.etsyOffsite === '12' ? 0.12 : 0.15;
-  else if (channelId === 'etsy' && (settings.etsyOffsite === '12' || settings.etsyOffsite === '15')) offsiteRate = Number(settings.etsyOffsite) / 100;
+  if (adAttributed && (channelId === 'etsy' || channelId === 'etsy_offsite_15')) {
+    offsiteRate = settings.etsyOffsite === '12' ? 0.12 : 0.15;
+  }
 
   if (order.customFeeOverride !== undefined && order.customFeeOverride !== null && order.customFeeOverride !== '') {
     platformFeeCents = Math.max(0, toCents(order.customFeeOverride));
@@ -321,7 +368,8 @@ export function calculateOrderProfit(order, feeSettings) {
     date: dateStr || 'Undated',
     month: monthKey,
     channel: channelId,
-    channelLabel: spec.label,
+    channelLabel: describeChannel(channelId, settings, order),
+    reportedRefundCents: Math.max(0, Math.round(Number(order.reportedRefundCents) || 0)),
     sku: String(order.sku || '').trim(),
     item: String(order.item || '').trim() || 'Untitled Item',
     qty,
@@ -564,6 +612,7 @@ export function summarizeLedger(orders, { taxRatePct = 25, feeSettings } = {}) {
 
   for (const r of rows) {
     totals.salesTaxCents += r.salesTaxCents;
+    const linkedRefund = r.reportedRefundCents || 0;
     if (r.status === 'Refunded') {
       totals.refundedCount += 1;
       totals.refundedGrossCents += r.grossCollectedCents;
@@ -571,6 +620,7 @@ export function summarizeLedger(orders, { taxRatePct = 25, feeSettings } = {}) {
       totals.completedCount += 1;
       totals.netRevenueCents += r.grossCollectedCents;
       totals.gross1099kCents += r.grossCollectedCents;
+      totals.refundedGrossCents += linkedRefund;
     }
     totals.cogsCents += r.cogsCents;
     totals.platformFeeCents += r.platformFeeCents;
@@ -598,7 +648,7 @@ export function summarizeLedger(orders, { taxRatePct = 25, feeSettings } = {}) {
     ch.orders += 1;
     ch.grossCents += r.status === 'Refunded' ? 0 : r.grossCollectedCents;
     ch.completedGrossCents += r.status === 'Refunded' ? 0 : r.grossCollectedCents;
-    ch.refundedGrossCents += r.status === 'Refunded' ? r.grossCollectedCents : 0;
+    ch.refundedGrossCents += (r.status === 'Refunded' ? r.grossCollectedCents : 0) + (r.reportedRefundCents || 0);
     ch.salesTaxCents += r.salesTaxCents;
     ch.shippingCollectedCents += r.status === 'Refunded' ? 0 : r.shipCollectedCents;
     ch.feesCents += r.platformFeeCents;

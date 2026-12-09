@@ -1,8 +1,9 @@
 /**
  * Marketplace report importers.
  * Etsy column names are the commonly reported English monthly-statement layout.
- * Etsy does not publish a column spec; confirm against a real download.
- * eBay field names follow eBay's transaction-report field list.
+ * Etsy does not publish a column spec. The import is beta until a real export confirms it.
+ * eBay CSV header names come from eBay Community posts that paste a transaction-report
+ * export. eBay's help page describes the report but does not publish those column names.
  * Whatnot names follow the Seller Weekly Orders Report metric list and the
  * developer financial-report columns. A raw seller CSV has not been checked in.
  */
@@ -119,7 +120,10 @@ function parseEtsyStatement(grid) {
     groups.get(key).push({ ...rec, _type: type, _line: idx + 2 });
   });
   const orders = [];
-  const warnings = ['Etsy statement Amount includes item, shipping, and any sales tax. Sales-tax rows are pulled out. Shipping the buyer paid stays inside the sale amount. Fees are the statement\'s own charges, not an estimate.'];
+  const warnings = [
+    'Etsy import is beta, unverified format. Confirm it against a real monthly-statement download before you rely on it.',
+    'Etsy statement Amount includes item, shipping, and any sales tax. Sales-tax rows are pulled out. Shipping the buyer paid stays inside the sale amount. Fees are the statement\'s own charges, not an estimate.',
+  ];
   for (const [key, lines] of groups) {
     let sale = 0;
     let tax = 0;
@@ -155,23 +159,25 @@ function parseEtsyStatement(grid) {
         salePrice: (sale - taxPart) / 100, shippingCollected: 0, salesTax: taxPart / 100,
         customFeeOverride: Math.max(0, fees) / 100, shippingPaid: label / 100,
         status: 'Completed', sku: key.startsWith('row-') ? '' : key,
+        orderId: key.startsWith('row-') ? '' : key, offsiteAds: offsite, feeSource: 'import',
       });
     } else if (fees > 0 || label > 0) {
       orders.push({
         date, channel: 'Etsy', item: item || 'Etsy fee', qty: 1,
         salePrice: 0, customFeeOverride: Math.max(0, fees) / 100, shippingPaid: label / 100,
-        status: 'Completed',
+        status: 'Completed', feeSource: 'import', orderId: key.startsWith('row-') ? '' : key,
       });
     }
     if (refund > 0) {
       orders.push({
         date, channel: 'Etsy', item: `Refund ${key}`, qty: 1,
         salePrice: refund / 100, status: 'Refunded', sku: key.startsWith('row-') ? '' : key,
+        orderId: key.startsWith('row-') ? '' : key, feeSource: 'import',
       });
     }
   }
   if (!orders.length) return { error: 'No Etsy sale, fee, or refund rows were found in this statement.' };
-  return { format: 'etsy_statement', orders, warnings, error: null, formatLabel: 'Etsy monthly statement' };
+  return { format: 'etsy_statement', orders, warnings, error: null, formatLabel: 'Etsy monthly statement (beta, unverified format)' };
 }
 
 function sumKeys(rec, keys) {
@@ -187,42 +193,164 @@ function sumKeys(rec, keys) {
   return saw ? total : 0;
 }
 
+function isEbayItemContinuation(type) {
+  return type === '' || type === '--' || type === '-' || type === '—' || type === 'n/a';
+}
+
+function moneyLabel(cents) {
+  const sign = cents < 0 ? '-' : '';
+  return `${sign}$${(Math.abs(cents) / 100).toFixed(2)}`;
+}
+
 function parseEbayTransactions(grid) {
   const { headers, records } = grid;
-  const feeKeys = ['final_value_fee_fixed', 'final_value_fee_variable', 'international_fee', 'below_standard_performance_fee', 'very_high_item_not_as_described_fee', 'very_high_item_not_as_described_fee'];
+  const feeKeys = ['final_value_fee_fixed', 'final_value_fee_variable', 'international_fee', 'below_standard_performance_fee', 'very_high_item_not_as_described_fee'];
   const presentFees = feeKeys.filter(k => has(headers, k));
   if (!has(headers, 'item_subtotal') || !presentFees.length) {
     return { error: missingMessage('This looks like an eBay transaction report', headers, ['Item subtotal', 'Final value fee - fixed', 'Final value fee - variable']) + ' In Seller Hub go to Payments, Reports, Transaction report, Customize column settings, and include the final value fee columns.' };
   }
   const orders = [];
-  const warnings = ['eBay collected tax is left out of profit. It is tax eBay remits. Seller collected tax is tracked as sales tax. Fees are the report\'s own final value fee columns, not an estimate.'];
-  records.forEach(rec => {
-    const type = String(rec.type || 'order').trim().toLowerCase();
-    if (type && type !== 'order' && type !== 'refund' && !type.startsWith('claim')) return;
+  const warnings = ['eBay collected tax is left out of profit. It is tax eBay remits. Seller collected tax is tracked as sales tax. Fees are the report\'s own final value fee columns, not an estimate. Column names are the ones sellers paste in eBay Community posts; eBay\'s help page does not publish the CSV headers.'];
+  const byOrder = new Map();
+  let lastOrder = null;
+
+  const findOrder = (orderNo) => {
+    if (orderNo && byOrder.has(orderNo)) return byOrder.get(orderNo);
+    return lastOrder;
+  };
+
+  records.forEach((rec, idx) => {
+    const line = idx + 2;
+    const rawType = String(rec.type ?? '').trim();
+    const type = rawType.toLowerCase();
+    const orderNo = String(rec.order_number || rec.legacy_order_id || '').trim();
     const sale = blankMoney(rec.item_subtotal);
     const ship = blankMoney(rec.shipping_and_handling || rec.postage_and_packaging);
     const sellerTax = blankMoney(rec.seller_collected_tax);
     const fees = sumKeys(rec, presentFees);
     if (![sale, ship, sellerTax, fees].every(Number.isFinite)) {
-      warnings.push('An eBay row had a money value that could not be read and was skipped.');
+      warnings.push(`Line ${line} (${rawType || 'blank type'}) was skipped: a money value could not be read.`);
       return;
     }
-    if (sale === 0 && fees === 0 && ship === 0) return;
-    orders.push({
-      date: toIsoDate(rec.transaction_creation_date || rec.date),
-      channel: 'eBay',
-      item: rec.item_title || 'eBay item',
-      sku: rec.custom_label || '',
-      qty: rec.quantity || '1',
-      salePrice: Math.abs(sale) / 100,
-      shippingCollected: Math.abs(ship) / 100,
-      salesTax: Math.abs(sellerTax) / 100,
-      customFeeOverride: (type === 'refund' ? 0 : fees) / 100,
-      status: type === 'refund' ? 'Refunded' : 'Completed',
-    });
+
+    if (isEbayItemContinuation(type)) {
+      const target = findOrder(orderNo);
+      if (!target || (orderNo && target.orderId && target.orderId !== orderNo)) {
+        warnings.push(`Line ${line} (item row, type "${rawType || '--'}") was skipped: no order row above it to attach the item to.`);
+        return;
+      }
+      target._saleCents += Math.abs(sale);
+      if (rec.item_title && target.item === 'eBay order') target.item = rec.item_title;
+      else if (rec.item_title && !target.item.includes(rec.item_title)) target.item = `${target.item}; ${rec.item_title}`;
+      if (!target.sku && rec.custom_label) target.sku = rec.custom_label;
+      const qty = Number(rec.quantity);
+      if (Number.isFinite(qty) && qty > 0) target._qty += qty;
+      if (target._shipCents === 0) target._shipCents += Math.abs(ship);
+      return;
+    }
+
+    if (type === 'order' || type === 'refund' || type.startsWith('claim')) {
+      const order = {
+        date: toIsoDate(rec.transaction_creation_date || rec.date),
+        channel: 'eBay',
+        item: rec.item_title || 'eBay order',
+        sku: rec.custom_label || '',
+        orderId: orderNo,
+        _qty: Math.abs(sale) > 0 && Number(rec.quantity) > 0 ? Number(rec.quantity) : 0,
+        _saleCents: Math.abs(sale),
+        _shipCents: Math.abs(ship),
+        _taxCents: Math.abs(sellerTax),
+        _feeCents: type === 'refund' ? 0 : Math.abs(fees),
+        _shipPaidCents: 0,
+        status: type === 'refund' ? 'Refunded' : 'Completed',
+        feeSource: 'import',
+      };
+      orders.push(order);
+      if (orderNo) byOrder.set(orderNo, order);
+      if (type !== 'refund') lastOrder = order;
+      return;
+    }
+
+    const cost = Math.abs(ship) || Math.abs(fees) || Math.abs(blankMoney(rec.net_amount)) || Math.abs(blankMoney(rec.gross_transaction_amount));
+    const target = findOrder(orderNo);
+    const kind = /ship|label|postage/.test(type) ? 'shipping you paid' : 'a fee';
+    if (target && cost) {
+      if (kind.startsWith('shipping')) target._shipPaidCents += cost;
+      else target._feeCents += cost;
+      warnings.push(`Line ${line} (${rawType}) was not an item sale. ${moneyLabel(cost)} was counted as ${kind}.`);
+    } else {
+      warnings.push(`Line ${line} (${rawType || 'blank type'}) was skipped${cost ? ` (${moneyLabel(cost)} on the row)` : ''}. It is not an order or an item row.`);
+    }
   });
-  if (!orders.length) return { error: 'No eBay order rows were found. Export the Transaction report with Type and Item subtotal included.' };
-  return { format: 'ebay_transactions', orders, warnings, error: null, formatLabel: 'eBay transaction report' };
+
+  const built = orders.filter(order => order._saleCents || order._feeCents || order._shipCents || order._shipPaidCents).map(order => ({
+    date: order.date,
+    channel: 'eBay',
+    item: order.item,
+    sku: order.sku,
+    orderId: order.orderId,
+    qty: order._qty || 1,
+    salePrice: order._saleCents / 100,
+    shippingCollected: order._shipCents / 100,
+    salesTax: order._taxCents / 100,
+    customFeeOverride: order._feeCents / 100,
+    shippingPaid: order._shipPaidCents / 100,
+    status: order.status,
+    feeSource: 'import',
+  }));
+  if (!built.length) return { error: 'No eBay order rows were found. Export the Transaction report with Type and Item subtotal included.' };
+  return { format: 'ebay_transactions', orders: built, warnings, error: null, formatLabel: 'eBay transaction report' };
+}
+
+function dollarsToCents(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.round(n * 100) : 0;
+}
+
+/** A refund with the same order id as a sale is applied to that sale once. */
+export function netImportedRefunds(orders) {
+  const groups = new Map();
+  const loose = [];
+  for (const order of orders) {
+    const id = String(order.orderId || '').trim();
+    if (!id) { loose.push(order); continue; }
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id).push(order);
+  }
+  const out = [...loose];
+  const warnings = [];
+  for (const [id, group] of groups) {
+    const sales = group.filter(order => order.status !== 'Refunded');
+    const refunds = group.filter(order => order.status === 'Refunded');
+    if (!sales.length || !refunds.length) {
+      out.push(...group);
+      continue;
+    }
+    const sale = sales[0];
+    out.push(...sales);
+    let refundCents = refunds.reduce((sum, order) => sum + dollarsToCents(order.salePrice) + dollarsToCents(order.shippingCollected), 0);
+    const original = dollarsToCents(sale.salePrice) + dollarsToCents(sale.shippingCollected);
+    if (refundCents >= original) {
+      sale.status = 'Refunded';
+      warnings.push(`Order ${id}: a refund of ${moneyLabel(refundCents)} was netted against the ${moneyLabel(original)} sale, so that payment is counted once.`);
+      if (refundCents > original) {
+        warnings.push(`Order ${id}: the refund was ${moneyLabel(refundCents - original)} larger than the sale in this file. Only the sale amount was netted.`);
+      }
+    } else {
+      let saleCents = dollarsToCents(sale.salePrice);
+      let shipCents = dollarsToCents(sale.shippingCollected);
+      const takeSale = Math.min(saleCents, refundCents);
+      saleCents -= takeSale;
+      refundCents -= takeSale;
+      const takeShip = Math.min(shipCents, refundCents);
+      shipCents -= takeShip;
+      sale.salePrice = saleCents / 100;
+      sale.shippingCollected = shipCents / 100;
+      sale.reportedRefundCents = (sale.reportedRefundCents || 0) + (original - saleCents - shipCents);
+      warnings.push(`Order ${id}: a partial refund of ${moneyLabel(original - saleCents - shipCents)} was netted against the sale. The 1099-K estimate still includes the original payment once.`);
+    }
+  }
+  return { orders: out, warnings };
 }
 
 function parseWhatnotOrders(grid) {
@@ -253,29 +381,34 @@ function parseWhatnotOrders(grid) {
       const sale = price || Math.max(0, buyer);
       orders.push({
         date, channel: 'Whatnot', item: rec.listing_title || 'Whatnot order', sku: rec.sku || '',
+        orderId: String(rec.order_id || '').trim(),
         qty: rec.quantity_sold || '1', salePrice: sale / 100,
         shippingCollected: Math.max(0, buyer - sale) / 100,
         customFeeOverride: Math.max(0, commission + processing + (Number.isFinite(feeTax) ? feeTax : 0)) / 100,
         shippingPaid: Math.abs(shipPaid) / 100, cogs: Math.abs(cogs) / 100, status: 'Completed',
+        feeSource: 'import',
       });
     } else if (type === 'order refund' || type === 'order_refund') {
       const amount = blankMoney(rec.transaction_amount || rec.buyer_paid || rec.post_coupon_price);
       if (!Number.isFinite(amount) || amount === 0) return;
       orders.push({
         date, channel: 'Whatnot', item: rec.listing_title || 'Whatnot refund', sku: rec.sku || '',
-        salePrice: Math.abs(amount) / 100, status: 'Refunded',
+        orderId: String(rec.order_id || '').trim(),
+        salePrice: Math.abs(amount) / 100, status: 'Refunded', feeSource: 'import',
       });
     } else if (type === 'tips' || type === 'tip') {
       const amount = blankMoney(rec.transaction_amount || rec.buyer_paid);
       if (!Number.isFinite(amount) || amount === 0) return;
-      orders.push({ date, channel: 'Whatnot', item: 'Tip', salePrice: Math.abs(amount) / 100, customFeeOverride: 0, status: 'Completed' });
+      orders.push({ date, channel: 'Whatnot', item: 'Tip', salePrice: Math.abs(amount) / 100, customFeeOverride: 0, status: 'Completed', feeSource: 'import' });
     } else if (type === 'shipping charge' || type === 'shipping_charge') {
       const amount = blankMoney(rec.transaction_amount || rec.shipping_fee);
       if (!Number.isFinite(amount) || amount === 0) return;
       orders.push({
         date, channel: 'Whatnot', item: 'Shipping charge', salePrice: 0,
-        shippingPaid: Math.abs(amount) / 100, customFeeOverride: 0, status: 'Completed',
+        shippingPaid: Math.abs(amount) / 100, customFeeOverride: 0, status: 'Completed', feeSource: 'import',
       });
+    } else if (type) {
+      warnings.push(`A Whatnot row of type "${rec.transaction_type}" was skipped. It is not an order, refund, tip, or shipping charge.`);
     }
   });
   if (!orders.length) return { error: 'No Whatnot order, refund, tip, or shipping rows were found.' };
@@ -297,10 +430,13 @@ export function ingestLedgerCsv(text) {
     parsed = parseEtsyStatement(grid);
   }
   if (parsed) {
+    const netted = netImportedRefunds(parsed.orders || []);
+    const warnings = [...(parsed.warnings || []), ...netted.warnings];
     return {
       ...parsed,
-      orders: parsed.orders || [],
-      columnWarnings: parsed.warnings || [],
+      orders: netted.orders,
+      warnings,
+      columnWarnings: warnings,
       delimiter: ',',
       dateConflict: null,
       unclosedQuote: false,
