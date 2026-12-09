@@ -218,6 +218,7 @@ test('fee rules match the platforms\' published US fees (checked 2026-12-03)', (
   // Poshmark: $2.95 under $15, 20% at $15 or more
   assert.equal(calculateOrderProfit({ channel: 'Poshmark', salePrice: 14.99 }).platformFeeCents, 295);
   assert.equal(calculateOrderProfit({ channel: 'Poshmark', salePrice: 15 }).platformFeeCents, 300);
+  assert.equal(calculateOrderProfit({ channel: 'Poshmark', salePrice: 15 }).channelLabel, 'Poshmark ($2.95 under $15 / 20% at $15+)');
 });
 
 test('unreadable money and unknown channels are reported instead of silently becoming $0 or Stripe fees', () => {
@@ -253,6 +254,33 @@ test('public/index.html is a fresh, repeatable build with no personal address ba
   for (const html of [before, pro]) assert.doesNotMatch(html, /@gmail\.com|�/);
   assert.match(pro, /toAccountantCsv/);
   assert.doesNotMatch(before, /function toAccountantCsv/);
+  assert.match(before, /Buy link coming soon/);
+  assert.match(before, /US estimates for bookkeeping/);
+  assert.doesNotMatch(before, /payhip\.com\/b\/XXXX|Get 4-in-1 Suite \(\$19\)<\/a>/);
+  assert.match(before, /const CHECKOUT_URL = ""/);
+
+  const indexPath = path.join(ROOT, 'public', 'index.html');
+  const buildScript = path.join(ROOT, 'scripts', 'build.mjs');
+  try {
+    execFileSync(process.execPath, [buildScript], {
+      cwd: ROOT,
+      env: { ...process.env, SUITE_CHECKOUT_URL: 'https://payhip.com/b/EXAMPLE' },
+    });
+    const withUrl = fs.readFileSync(indexPath, 'utf8');
+    assert.match(withUrl, /href="https:\/\/payhip\.com\/b\/EXAMPLE"/);
+    assert.match(withUrl, /const CHECKOUT_URL = "https:\/\/payhip\.com\/b\/EXAMPLE"/);
+    assert.doesNotMatch(withUrl, /Buy link coming soon/);
+    assert.throws(() => {
+      execFileSync(process.execPath, [buildScript], {
+        cwd: ROOT,
+        stdio: 'pipe',
+        env: { ...process.env, SUITE_CHECKOUT_URL: 'https://payhip.com/b/XXXX' },
+      });
+    });
+  } finally {
+    execFileSync(process.execPath, [buildScript], { cwd: ROOT, env });
+  }
+  assert.equal(fs.readFileSync(indexPath, 'utf8'), before);
 });
 
 test('Amazon referral fee has a $0.30 minimum per item', () => {
