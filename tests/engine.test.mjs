@@ -257,12 +257,19 @@ test('public/index.html is a fresh, repeatable build with no personal address ba
   for (const html of [before, pro]) assert.doesNotMatch(html, /@gmail\.com|�/);
   assert.match(pro, /toAccountantCsv/);
   assert.doesNotMatch(before, /function toAccountantCsv/);
-  assert.match(before, /Buy link coming soon/);
+  // checkoutUrl in suite.config.json is set to the live Payhip product, so the page shows the buy link.
+  const configuredCheckout = JSON.parse(fs.readFileSync(path.join(ROOT, 'suite.config.json'), 'utf8')).checkoutUrl || '';
+  if (configuredCheckout) {
+    assert.ok(before.includes(`href="${configuredCheckout}"`), 'free page links to the configured checkout');
+    assert.doesNotMatch(before, /Buy link coming soon/);
+  } else {
+    assert.match(before, /Buy link coming soon/);
+  }
   assert.match(before, /Get the Workbench \(\$9\)|Unlock save \(\$9\)/);
   assert.doesNotMatch(before, /4-in-1|Shopify Redirect|Invoice Chaser|\$19/);
   assert.match(before, /US estimates for bookkeeping/);
   assert.doesNotMatch(before, /payhip\.com\/b\/XXXX|Get 4-in-1 Suite \(\$19\)<\/a>/);
-  assert.match(before, /const CHECKOUT_URL = ""/);
+  assert.ok(before.includes(`const CHECKOUT_URL = ${JSON.stringify(configuredCheckout)}`), 'CHECKOUT_URL matches suite.config.json');
 
   const indexPath = path.join(ROOT, 'public', 'index.html');
   const buildScript = path.join(ROOT, 'scripts', 'build.mjs');
