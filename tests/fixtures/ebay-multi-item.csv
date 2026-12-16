@@ -1,0 +1,6 @@
+Transaction creation date,Type,Order number,Item title,Quantity,Item subtotal,Shipping and handling,Seller collected tax,Final value fee - fixed,Final value fee - variable
+02-Jan-2026,Order,99-100,,0,0,0,0,0.40,12.00
+02-Jan-2026,--,99-100,First item,1,60.00,0,0,0,0
+02-Jan-2026,--,99-100,Second item,1,40.00,0,0,0,0
+02-Jan-2026,Shipping label,99-100,USPS,0,0,4.50,0,0,0
+02-Jan-2026,Other fee,99-100,Promoted listing,0,0,0,0,0,2.00

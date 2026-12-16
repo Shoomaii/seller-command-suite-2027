@@ -9,6 +9,7 @@ import {
   extractMonthKey,
   parseCsv,
   parseCsvWithMeta,
+  reconcile1099k,
   summarizeLedger,
   toAccountantCsv,
   toCents,
@@ -57,8 +58,10 @@ test('handles CSV BOM, quoted commas, refunds, and exact P&L conservation invari
   assert.equal(summary.totals.orderCount, 3);
   assert.equal(summary.totals.completedCount, 2);
   assert.equal(summary.totals.refundedCount, 1);
-  // 1099-K gross includes refunded order gross before adjustments
-  assert.equal(summary.totals.gross1099kCents, 4700 + 2200 + 7300);
+  // Completed payments match the channel table: the refunded eBay order is excluded.
+  assert.equal(summary.totals.gross1099kCents, 4700 + 2200);
+  assert.equal(summary.totals.refundedGrossCents, 7300);
+  assert.equal(summary.byChannel.reduce((a, c) => a + c.grossCents, 0), summary.totals.gross1099kCents);
   // Accounting conservation invariant: sum(channel profits) === total net profit === sum(month profits)
   const chSum = summary.byChannel.reduce((a, c) => a + c.netProfitCents, 0);
   const moSum = summary.byMonth.reduce((a, m) => a + m.netProfitCents, 0);
@@ -98,7 +101,7 @@ test('exports formula-injection-safe CSV while preserving numeric negative profi
   assert.ok(lines[2].includes(',-21.66,'), `Expected exact numeric negative net profit in CSV: ${lines[2]}`);
 
   const md = toScheduleCRunbook(summary);
-  assert.ok(md.includes('Schedule C / 1099-K'));
+  assert.ok(md.includes('1099-K estimate'));
   assert.ok(md.includes('Whatnot'));
 });
 
@@ -255,6 +258,8 @@ test('public/index.html is a fresh, repeatable build with no personal address ba
   assert.match(pro, /toAccountantCsv/);
   assert.doesNotMatch(before, /function toAccountantCsv/);
   assert.match(before, /Buy link coming soon/);
+  assert.match(before, /Get the Workbench \(\$9\)|Unlock save \(\$9\)/);
+  assert.doesNotMatch(before, /4-in-1|Shopify Redirect|Invoice Chaser|\$19/);
   assert.match(before, /US estimates for bookkeeping/);
   assert.doesNotMatch(before, /payhip\.com\/b\/XXXX|Get 4-in-1 Suite \(\$19\)<\/a>/);
   assert.match(before, /const CHECKOUT_URL = ""/);
@@ -281,6 +286,71 @@ test('public/index.html is a fresh, repeatable build with no personal address ba
     execFileSync(process.execPath, [buildScript], { cwd: ROOT, env });
   }
   assert.equal(fs.readFileSync(indexPath, 'utf8'), before);
+});
+
+test('completed payments exclude refunds, and the 1099-K estimate adds them back', () => {
+  const summary = summarizeLedger([
+    { channel: 'Etsy', salePrice: 100, status: 'Completed' },
+    { channel: 'Etsy', salePrice: 50, status: 'Refunded' },
+  ]);
+  assert.equal(summary.totals.gross1099kCents, 10000);
+  assert.equal(summary.totals.netRevenueCents, 10000);
+  assert.equal(summary.totals.refundedGrossCents, 5000);
+  assert.equal(summary.byChannel.reduce((sum, channel) => sum + channel.grossCents, 0), 10000);
+  const recon = reconcile1099k(summary);
+  assert.equal(recon.channels[0].estimatedBox1aCents, 15000);
+  assert.match(recon.channels[0].gaps.join(' '), /Refunds of \$50\.00/);
+  assert.match(recon.note, /\$20,000/);
+  assert.equal(recon.thresholdTransactions, 200);
+  assert.equal(recon.totals.overFederalThreshold, false);
+});
+
+test('fee settings cover Whatnot tiers, eBay category and store, Etsy Offsite 12%, and sales tax', () => {
+  const whatnot = calculateOrderProfit(
+    { channel: 'Whatnot', salePrice: 100 },
+    { whatnotTier: 'tier1', whatnotCategory: 'fashion' },
+  );
+  assert.equal(whatnot.platformFeeCents, 700 + 290 + 30);
+
+  assert.equal(
+    calculateOrderProfit({ channel: 'eBay', salePrice: 100 }, { ebayCategory: 'books' }).platformFeeCents,
+    1530 + 40,
+  );
+  assert.equal(
+    calculateOrderProfit({ channel: 'eBay', salePrice: 100 }, { ebayStore: 'basic' }).platformFeeCents,
+    1270 + 40,
+  );
+  assert.equal(
+    calculateOrderProfit({ channel: 'eBay', salePrice: 100 }, { ebayCategory: 'jewelry' }).platformFeeCents,
+    1500 + 40,
+  );
+
+  assert.equal(
+    calculateOrderProfit({ channel: 'Etsy', salePrice: 100 }, { etsyOffsite: '12' }).platformFeeCents,
+    650 + 300 + 25 + 20,
+  );
+  const offsite12 = calculateOrderProfit({ channel: 'Etsy Offsite', salePrice: 100 }, { etsyOffsite: '12' });
+  assert.equal(offsite12.platformFeeCents, 650 + 300 + 25 + 20 + 1200);
+  assert.match(offsite12.channelLabel, /12%/);
+  assert.match(
+    calculateOrderProfit({ channel: 'Whatnot', salePrice: 10 }, { whatnotTier: 'tier1', whatnotCategory: 'fashion' }).channelLabel,
+    /7% of item/,
+  );
+  assert.match(
+    calculateOrderProfit({ channel: 'eBay', salePrice: 10 }, { ebayStore: 'basic' }).channelLabel,
+    /12\.7%/,
+  );
+  assert.equal(
+    calculateOrderProfit({ channel: 'eBay', salePrice: 10, feeSource: 'import', customFeeOverride: 1 }).channelLabel,
+    'eBay (fees from the file)',
+  );
+
+  const plain = calculateOrderProfit({ channel: 'Etsy', salePrice: 34, shippingCollected: 5 });
+  const taxed = calculateOrderProfit({ channel: 'Etsy', salePrice: 34, shippingCollected: 5, salesTax: 2 });
+  assert.equal(plain.platformFeeCents, 416);
+  assert.ok(taxed.platformFeeCents > plain.platformFeeCents);
+  assert.equal(taxed.salesTaxCents, 200);
+  assert.equal(taxed.grossCollectedCents, plain.grossCollectedCents);
 });
 
 test('Amazon referral fee has a $0.30 minimum per item', () => {

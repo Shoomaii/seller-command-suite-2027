@@ -1,0 +1,4 @@
+Transaction creation date,Type,Order number,Item title,Quantity,Item subtotal,Shipping and handling,Seller collected tax,Final value fee - fixed,Final value fee - variable
+02-Mar-2026,Order,55-100,Jacket,1,60.00,8.00,0.00,0.40,9.25
+02-Mar-2026,Order,55-200,Card lot,1,40.00,5.00,3.20,0.40,6.10
+05-Mar-2026,Refund,55-100,Jacket,1,60.00,8.00,0.00,0.00,0.00
