@@ -45,48 +45,80 @@ function blankMoney(value) {
   return Number.isFinite(cents) ? cents : NaN;
 }
 
+function looksLikeMarketplaceHeader(keys) {
+  const has = k => keys.includes(k);
+  if (has('transaction_type')) return 'whatnot';
+  if (has('item_subtotal') || has('final_value_fee_fixed') || has('final_value_fee_variable')) return 'ebay';
+  if (has('type') && has('amount') && (has('fees_taxes') || has('fees_and_taxes') || has('title'))) return 'etsy';
+  return null;
+}
+
 function readGrid(clean) {
-  const first = (clean.split(/\r\n|\r|\n/).find(l => l.trim() !== '') || '');
-  let inQ = false;
-  let commas = 0;
-  let semis = 0;
-  for (let i = 0; i < first.length; i += 1) {
-    const ch = first[i];
-    if (ch === '"') inQ = !inQ;
-    else if (!inQ && ch === ',') commas += 1;
-    else if (!inQ && ch === ';') semis += 1;
-  }
-  const delim = (semis > 0 && commas === 0) ? ';' : ',';
-  const rows = [];
+  // Split into physical rows first so each row keeps its line number in the file.
+  const physical = [];
   let row = [];
   let field = '';
   let inQuotes = false;
+  let line = 1;
+  let rowLine = 1;
   for (let i = 0; i < clean.length; i += 1) {
     const ch = clean[i];
     if (inQuotes) {
       if (ch === '"' && clean[i + 1] === '"') { field += '"'; i += 1; }
       else if (ch === '"') inQuotes = false;
-      else field += ch;
+      else { field += ch; if (ch === '\n') line += 1; }
     } else if (ch === '"' && field === '') inQuotes = true;
-    else if (ch === delim) { row.push(field); field = ''; }
+    else if (ch === ',' || ch === ';') { row.push({ text: field, sep: ch }); field = ''; }
     else if (ch === '\r' || ch === '\n') {
       if (ch === '\r' && clean[i + 1] === '\n') i += 1;
-      row.push(field);
-      if (row.some(c => c.trim() !== '')) rows.push(row);
+      row.push({ text: field, sep: '' });
+      physical.push({ line: rowLine, cells: row });
       row = [];
       field = '';
+      line += 1;
+      rowLine = line;
     } else field += ch;
   }
-  row.push(field);
-  if (row.some(c => c.trim() !== '')) rows.push(row);
-  if (!rows.length) return { headers: [], records: [], unclosedQuote: inQuotes };
-  const headers = rows[0].map(headerKey);
-  const records = rows.slice(1).map(cols => {
-    const rec = {};
-    headers.forEach((h, idx) => { if (h) rec[h] = (cols[idx] || '').trim(); });
+  row.push({ text: field, sep: '' });
+  physical.push({ line: rowLine, cells: row });
+  const unclosedQuote = inQuotes;
+
+  // Marketplace reports can start with note lines, so look for the header row by name,
+  // and pick the delimiter from that row (or the first row that has one).
+  const nonEmpty = physical.filter(r => r.cells.some(c => c.text.trim() !== ''));
+  if (!nonEmpty.length) return { headers: [], records: [], unclosedQuote, preambleLines: 0 };
+  let delim = ',';
+  for (const r of nonEmpty) {
+    const commas = r.cells.filter(c => c.sep === ',').length;
+    const semis = r.cells.filter(c => c.sep === ';').length;
+    if (semis > 0 && commas === 0) { delim = ';'; break; }
+    if (commas > 0) { delim = ','; break; }
+  }
+  const split = r => {
+    const out = [];
+    let cur = '';
+    for (const c of r.cells) {
+      cur += c.text;
+      if (c.sep && c.sep !== delim) cur += c.sep;
+      else if (c.sep) { out.push(cur); cur = ''; }
+    }
+    out.push(cur);
+    return out;
+  };
+  let headerPos = 0;
+  if (!looksLikeMarketplaceHeader(split(nonEmpty[0]).map(headerKey))) {
+    const found = nonEmpty.findIndex(r => looksLikeMarketplaceHeader(split(r).map(headerKey)));
+    if (found > 0) headerPos = found;
+  }
+  const preambleLines = headerPos > 0 ? nonEmpty[headerPos].line - 1 : 0;
+  const rows = nonEmpty.slice(headerPos).map(r => ({ line: r.line, cols: split(r) }));
+  const headers = rows[0].cols.map(headerKey);
+  const records = rows.slice(1).map(r => {
+    const rec = { _line: r.line };
+    headers.forEach((h, idx) => { if (h) rec[h] = (r.cols[idx] || '').trim(); });
     return rec;
   });
-  return { headers, records, unclosedQuote: inQuotes };
+  return { headers, records, unclosedQuote, preambleLines };
 }
 
 function has(headers, key) {
@@ -212,9 +244,14 @@ function moneyLabel(cents) {
   return `${sign}$${(Math.abs(cents) / 100).toFixed(2)}`;
 }
 
+function isBlankCell(value) {
+  const v = String(value ?? '').trim();
+  return v === '' || v === '--' || v === '-' || v === '—';
+}
+
 function parseEbayTransactions(grid) {
   const { headers, records } = grid;
-  const feeKeys = ['final_value_fee_fixed', 'final_value_fee_variable', 'international_fee', 'below_standard_performance_fee', 'very_high_item_not_as_described_fee'];
+  const feeKeys = ['final_value_fee_fixed', 'final_value_fee_variable', 'international_fee', 'below_standard_performance_fee', 'very_high_item_not_as_described_fee', 'regulatory_operating_fee', 'deposit_processing_fee'];
   const presentFees = feeKeys.filter(k => has(headers, k));
   if (!has(headers, 'item_subtotal') || !presentFees.length) {
     return { error: missingMessage('This looks like an eBay transaction report', headers, ['Item subtotal', 'Final value fee - fixed', 'Final value fee - variable']) + ' In Seller Hub go to Payments, Reports, Transaction report, Customize column settings, and include the final value fee columns.' };
@@ -222,8 +259,11 @@ function parseEbayTransactions(grid) {
   const orders = [];
   const accountExpenses = [];
   const warnings = ['eBay collected tax is left out of profit. It is tax eBay remits. Seller collected tax is tracked as sales tax. Fees are the report\'s own final value fee columns, not an estimate. Column names are the ones sellers paste in eBay Community posts; eBay\'s help page does not publish the CSV headers.'];
+  if (grid.preambleLines) warnings.push(`${grid.preambleLines} note lines above the header were skipped.`);
   const byOrder = new Map();
+  const salesByOrder = new Map();
   let lastOrder = null;
+  const pendingCosts = [];
 
   const findOrder = (orderNo) => {
     if (orderNo && byOrder.has(orderNo)) return byOrder.get(orderNo);
@@ -231,7 +271,7 @@ function parseEbayTransactions(grid) {
   };
 
   records.forEach((rec, idx) => {
-    const line = idx + 2;
+    const line = rec._line || idx + 2;
     const rawType = String(rec.type ?? '').trim();
     const type = rawType.toLowerCase();
     const orderNo = cleanEbayOrderNo(rec.order_number || rec.legacy_order_id);
@@ -244,19 +284,29 @@ function parseEbayTransactions(grid) {
       return;
     }
 
-    if (isEbayItemContinuation(type)) {
-      const target = findOrder(orderNo);
+    // Multi-item layout: item rows can repeat Type "Order" but carry no Net or Gross of their own.
+    const repeatedOrderItemRow = type === 'order' && orderNo && byOrder.has(orderNo)
+      && (has(headers, 'net_amount') || has(headers, 'gross_transaction_amount'))
+      && (!has(headers, 'net_amount') || isBlankCell(rec.net_amount))
+      && (!has(headers, 'gross_transaction_amount') || isBlankCell(rec.gross_transaction_amount))
+      && (!isBlankCell(rec.item_title) || Math.abs(sale) > 0);
+
+    if (isEbayItemContinuation(type) || repeatedOrderItemRow) {
+      const target = orderNo ? byOrder.get(orderNo) : lastOrder;
       if (!target || (orderNo && target.orderId && target.orderId !== orderNo)) {
         warnings.push(`Line ${line} (item row, type "${rawType || '--'}") was skipped: no order row above it to attach the item to.`);
         return;
       }
       target._saleCents += Math.abs(sale);
-      if (rec.item_title && target.item === 'eBay order') target.item = rec.item_title;
-      else if (rec.item_title && !target.item.includes(rec.item_title)) target.item = `${target.item}; ${rec.item_title}`;
+      if (rec.item_title && !isBlankCell(rec.item_title) && (target.item === 'eBay order' || isBlankCell(target.item))) target.item = rec.item_title;
+      else if (rec.item_title && !isBlankCell(rec.item_title) && !target.item.includes(rec.item_title)) target.item = `${target.item}; ${rec.item_title}`;
       if (!target.sku && rec.custom_label) target.sku = rec.custom_label;
       const qty = Number(rec.quantity);
       if (Number.isFinite(qty) && qty > 0) target._qty += qty;
-      if (target._shipCents === 0) target._shipCents += Math.abs(ship);
+      // Item rows of a multi-item order can each carry their own shipping and fees.
+      target._shipCents += Math.abs(ship);
+      target._feeCents += Math.abs(fees);
+      target._taxCents += Math.abs(sellerTax);
       return;
     }
 
@@ -298,7 +348,7 @@ function parseEbayTransactions(grid) {
         feeSource: 'import',
       };
       orders.push(order);
-      if (orderNo) byOrder.set(orderNo, order);
+      if (orderNo && type === 'order') { byOrder.set(orderNo, order); salesByOrder.set(orderNo, order); }
       if (type === 'order') lastOrder = order;
       return;
     }
@@ -336,13 +386,19 @@ function parseEbayTransactions(grid) {
       }
       return;
     }
-    const target = orderNo ? byOrder.get(orderNo) : lastOrder;
-    const kind = /ship|label|postage/.test(type) ? 'shipping you paid' : 'a fee';
+    pendingCosts.push({ line, rawType, orderNo, cost, isShippingRow, date: rec.transaction_creation_date || rec.date });
+  });
+
+  // Linked after every row is read, because reports are often newest first, so a label or
+  // fee can appear above its order, and a claim row can sit between them.
+  for (const { line, rawType, orderNo, cost, isShippingRow, date } of pendingCosts) {
+    const target = orderNo ? (salesByOrder.get(orderNo) || byOrder.get(orderNo)) : lastOrder;
+    const kind = isShippingRow ? 'shipping you paid' : 'a fee';
     // The row names an order that is not in this file (for example an earlier month's order).
     // Keep the cost, but on its own row rather than charging it to an unrelated order.
     if (!target && orderNo && cost) {
       accountExpenses.push({
-        date: toIsoDate(rec.transaction_creation_date || rec.date),
+        date: toIsoDate(date),
         channel: 'eBay',
         item: `eBay ${rawType} for order ${orderNo} (order not in this file)`,
         sku: '',
@@ -357,7 +413,7 @@ function parseEbayTransactions(grid) {
         feeSource: 'import',
       });
       warnings.push(`Line ${line} (${rawType}) belongs to order ${orderNo}, which is not in this file. ${moneyLabel(cost)} was counted as ${kind} on its own row.`);
-      return;
+      continue;
     }
     if (target && cost) {
       if (kind.startsWith('shipping')) target._shipPaidCents += cost;
@@ -366,13 +422,13 @@ function parseEbayTransactions(grid) {
     } else {
       warnings.push(`Line ${line} (${rawType || 'blank type'}) was skipped${cost ? ` (${moneyLabel(cost)} on the row)` : ''}. It is not an order or an item row.`);
     }
-  });
+  }
 
   const built = orders.filter(order => order._saleCents || order._feeCents || order._shipCents || order._shipPaidCents || order.status === 'Refunded').map(order => ({
     date: order.date,
     channel: 'eBay',
     item: order.item,
-    sku: order.sku,
+    sku: isBlankCell(order.sku) ? '' : order.sku,
     orderId: order.orderId,
     qty: order._qty || 1,
     salePrice: order._saleCents / 100,
@@ -502,7 +558,7 @@ function parseWhatnotOrders(grid) {
 }
 
 export function ingestLedgerCsv(text) {
-  const grid = readGrid(String(text || ''));
+  const grid = readGrid(String(text || '').replace(/^\uFEFF/, ''));
   if (grid.unclosedQuote) {
     return { format: null, orders: [], warnings: [], error: 'CSV format error: detected an unclosed double-quote (").', columnWarnings: [] };
   }

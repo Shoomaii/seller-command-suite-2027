@@ -278,3 +278,30 @@ test('an eBay label or fee for an order that is not in the file keeps its cost o
   assert.equal(summary.totals.netProfitCents, 2770);
   assert.match(parsed.warnings.join('\n'), /order 11-77, which is not in this file/);
 });
+
+test('a real-layout eBay report with note lines above the header is read as an eBay report', () => {
+  const parsed = ingestLedgerCsv(fixture('ebay-booksready-sample.csv'));
+  assert.equal(parsed.error, null);
+  assert.equal(parsed.format, 'ebay_transactions');
+  assert.equal(parsed.orders.some(order => !order.item), false, 'no blank rows');
+  const summary = summarizeLedger(parsed.orders);
+  // Gross sales 28 + 1,200 + 83.66 + 84.15 = 1,395.81, minus the $15 claim on the vase.
+  assert.equal(summary.totals.gross1099kCents, 138081);
+  // Fees: final value 180.68 + international 5.40 + regulatory 0.60 + separate fee rows 9.05 + label 8.25.
+  assert.equal(summary.totals.platformFeeCents + summary.totals.shipPaidCents, 20398);
+  const multi = parsed.orders.find(order => order.orderId === '02-00002-00002');
+  assert.equal(Math.round((multi.salePrice + multi.shippingCollected) * 100), 8366);
+  assert.equal(multi.customFeeOverride, 12.96, 'item-row fees 8.86 plus the $4.10 promoted fee listed above the order');
+  const vase = parsed.orders.find(order => order.orderId === '01-00001-00001');
+  assert.equal(vase.shippingPaid, 8.25, 'label listed above its order, after a claim row for the same order');
+  assert.match(parsed.warnings.join('\n'), /11 note lines above the header/);
+});
+
+test('Etsy and Whatnot reports with note lines above the header are still detected', () => {
+  for (const [name, format] of [['etsy-statement', 'etsy_statement'], ['whatnot-orders', 'whatnot_orders']]) {
+    const plain = ingestLedgerCsv(fixture(`${name}.csv`));
+    const withNotes = ingestLedgerCsv(`"Notes"\n"Exported on Oct 1"\n\n${fixture(`${name}.csv`)}`);
+    assert.equal(withNotes.format, format);
+    assert.deepEqual(summarizeLedger(withNotes.orders).totals, summarizeLedger(plain.orders).totals);
+  }
+});
