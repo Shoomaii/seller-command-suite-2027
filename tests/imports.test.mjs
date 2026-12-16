@@ -140,3 +140,141 @@ print('\\n'.join(sorted(zf.namelist())))
   ]);
   assert.equal(names.some(name => /duty|shopify-redirect|invoice/i.test(name)), false);
 });
+
+const EBAY_HEAD = 'Transaction creation date,Type,Order number,Item title,Quantity,Item subtotal,Shipping and handling,Seller collected tax,Final Value Fee - fixed,Final Value Fee - variable,Gross transaction amount,Net amount';
+const ebayCsv = (...rows) => [EBAY_HEAD, ...rows].join('\n') + '\n';
+const ORDER_100 = '"Oct 12, 2026",Order,11-9,A,1,100.00,0.00,0.00,0.40,13.60,100.00,86.00';
+const ORDER_40 = '"Oct 12, 2026",Order,11-4,A,1,40.00,0.00,0.00,0.40,5.40,40.00,34.20';
+
+test('eBay Hold and Payout rows are not counted as fees', () => {
+  const parsed = ingestLedgerCsv(ebayCsv(
+    ORDER_100,
+    '"Oct 13, 2026",Hold,11-9,--,--,--,--,--,--,--,--,-86.00',
+    '"Oct 15, 2026",Payout,--,--,--,--,--,--,--,--,--,-86.00',
+  ));
+  assert.equal(parsed.error, null);
+  assert.equal(parsed.orders.length, 1);
+  assert.equal(parsed.orders[0].customFeeOverride, 14);
+  const summary = summarizeLedger(parsed.orders);
+  assert.equal(summary.totals.platformFeeCents, 1400);
+  assert.equal(summary.totals.netProfitCents, 8600);
+  assert.equal(summary.totals.gross1099kCents, 10000);
+  const notes = parsed.warnings.join('\n');
+  assert.match(notes, /Line 3 \(Hold\).*not counted/);
+  assert.match(notes, /Line 4 \(Payout\).*not counted/);
+});
+
+test('eBay On hold is not a fee, and a subscription Charge is a separate account expense', () => {
+  const parsed = ingestLedgerCsv(ebayCsv(
+    ORDER_100,
+    '"Oct 13, 2026",On hold,11-9,--,--,--,--,--,--,-86.00',
+    '"Oct 15, 2026",Charge,--,Subscription,--,--,--,--,--,-27.95',
+  ));
+  assert.equal(parsed.error, null);
+  const sale = parsed.orders.find(order => order.orderId === '11-9');
+  assert.equal(sale.customFeeOverride, 14);
+  const expense = parsed.orders.find(order => /account expense/.test(order.item));
+  assert.ok(expense, 'subscription charge is its own row');
+  assert.match(expense.item, /Subscription/);
+  assert.equal(expense.salePrice, 0);
+  assert.equal(expense.customFeeOverride, 27.95);
+  const summary = summarizeLedger(parsed.orders);
+  assert.equal(summary.rows.find(row => row.item === 'A').platformFeeCents, 1400);
+  assert.equal(summary.totals.platformFeeCents, 4195);
+  assert.equal(summary.totals.gross1099kCents, 10000);
+  assert.match(parsed.warnings.join('\n'), /Line 3 \(On hold\).*not counted/);
+  assert.match(parsed.warnings.join('\n'), /Line 4 \(Charge\) is an account-level charge.*separate account expense/);
+});
+
+test('an eBay fee row with no order number is an account expense, while order-linked label and fee rows stay on the order', () => {
+  const parsed = ingestLedgerCsv(ebayCsv(
+    ORDER_40,
+    '"Oct 12, 2026",Shipping label,--,USPS,--,-4.50,--,--,--,--,--,-4.50',
+    '"Oct 13, 2026",Other fee,11-4,Promoted listing,--,--,--,--,--,--,--,-2.00',
+    '"Oct 25, 2026",Other fee,--,Store subscription,--,--,--,--,--,--,--,-27.95',
+  ));
+  const sale = parsed.orders.find(order => order.orderId === '11-4');
+  assert.equal(sale.shippingPaid, 4.5);
+  assert.equal(sale.customFeeOverride, 7.8);
+  const expense = parsed.orders.find(order => /account expense/.test(order.item));
+  assert.equal(expense.customFeeOverride, 27.95);
+});
+
+test('an eBay Claim is netted against its order like a refund and does not raise box 1a', () => {
+  const parsed = ingestLedgerCsv(ebayCsv(
+    ORDER_40,
+    '"Oct 20, 2026",Claim,11-4,A,1,-40.00,0.00,0.00,0.00,0.00,-40.00,-40.00',
+  ));
+  assert.equal(parsed.error, null);
+  assert.equal(parsed.orders.length, 1);
+  assert.equal(parsed.orders[0].status, 'Refunded');
+  const summary = summarizeLedger(parsed.orders);
+  assert.equal(summary.totals.gross1099kCents, 0);
+  assert.equal(reconcile1099k(summary).totals.estimatedBox1aCents, 4000);
+  assert.match(parsed.warnings.join('\n'), /Order 11-4: a refund of \$40\.00 was netted/);
+});
+
+test('a partial eBay Claim, or a Claim with the amount only in Net, is netted too', () => {
+  const partial = ingestLedgerCsv(ebayCsv(
+    ORDER_40,
+    '"Oct 20, 2026",Claim,11-4,A,1,-15.00,0.00,0.00,0.00,0.00,-15.00,-15.00',
+  ));
+  let summary = summarizeLedger(partial.orders);
+  assert.equal(summary.totals.gross1099kCents, 2500);
+  assert.equal(reconcile1099k(summary).totals.estimatedBox1aCents, 4000);
+
+  const netOnly = ingestLedgerCsv(ebayCsv(
+    ORDER_40,
+    '"Oct 20, 2026",Claim,11-4,A,1,--,--,--,--,--,-40.00,-40.00',
+  ));
+  summary = summarizeLedger(netOnly.orders);
+  assert.equal(summary.totals.gross1099kCents, 0);
+  assert.equal(reconcile1099k(summary).totals.estimatedBox1aCents, 4000);
+
+  const credit = ingestLedgerCsv(ebayCsv(
+    ORDER_40,
+    '"Oct 20, 2026",Claim,11-4,A,1,--,--,--,--,--,--,40.00',
+  ));
+  summary = summarizeLedger(credit.orders);
+  assert.equal(summary.totals.gross1099kCents, 4000);
+  assert.match(credit.warnings.join('\n'), /Line 3 \(Claim\) is a credit/);
+});
+
+test('eBay import warnings survive when the file has no order rows', () => {
+  const parsed = ingestLedgerCsv(ebayCsv(
+    '"Oct 12, 2026",Payout,--,--,--,--,--,--,--,--,--,-86.00',
+    '"Oct 13, 2026",Hold,11-9,--,--,--,--,--,--,--,-86.00',
+    '"Oct 14, 2026",Shipping label,--,USPS,--,-7.10,--,--,--,--,--,-7.10',
+  ));
+  assert.match(parsed.error, /No eBay order rows/);
+  assert.equal(parsed.orders.length, 0);
+  const notes = (parsed.columnWarnings || []).join('\n');
+  assert.match(notes, /Line 2 \(Payout\).*not counted/);
+  assert.match(notes, /Line 3 \(Hold\).*not counted/);
+  assert.match(notes, /Line 4 \(Shipping label\) was skipped/);
+  const build = fs.readFileSync(path.join(ROOT, 'scripts', 'build.mjs'), 'utf8');
+  assert.match(build, /showError\(parsed\.error\);\n\s+showWarnings\(parsed\.columnWarnings \|\| \[\]\);/);
+});
+
+test('the intro paragraph marks the Etsy statement import as beta', () => {
+  for (const file of ['scripts/build.mjs', 'public/index.html']) {
+    const text = fs.readFileSync(path.join(ROOT, file), 'utf8');
+    assert.match(text, /drop an Etsy monthly statement \(beta, unverified format\)/);
+  }
+});
+
+test('an eBay label or fee for an order that is not in the file keeps its cost on its own row', () => {
+  const parsed = ingestLedgerCsv(ebayCsv(
+    ORDER_40,
+    '"Oct 13, 2026",Other fee,11-77,Promoted listing,--,--,--,--,--,--,--,-2.00',
+    '"Oct 13, 2026",Shipping label,11-77,USPS,--,-4.50,--,--,--,--,--,-4.50',
+  ));
+  const sale = parsed.orders.find(order => order.orderId === '11-4');
+  assert.equal(sale.customFeeOverride, 5.8);
+  assert.equal(sale.shippingPaid, 0);
+  const summary = summarizeLedger(parsed.orders);
+  assert.equal(summary.totals.platformFeeCents, 780);
+  assert.equal(summary.totals.shipPaidCents, 450);
+  assert.equal(summary.totals.netProfitCents, 2770);
+  assert.match(parsed.warnings.join('\n'), /order 11-77, which is not in this file/);
+});

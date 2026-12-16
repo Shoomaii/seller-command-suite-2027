@@ -197,6 +197,16 @@ function isEbayItemContinuation(type) {
   return type === '' || type === '--' || type === '-' || type === '—' || type === 'n/a';
 }
 
+function cleanEbayOrderNo(value) {
+  const s = String(value || '').trim();
+  return isEbayItemContinuation(s.toLowerCase()) ? '' : s;
+}
+
+// Payout, hold and transfer rows move money that the order rows already count.
+function isEbayMoneyMovement(type) {
+  return /^(payout|hold|on hold|transfer|reserve)\b/.test(type);
+}
+
 function moneyLabel(cents) {
   const sign = cents < 0 ? '-' : '';
   return `${sign}$${(Math.abs(cents) / 100).toFixed(2)}`;
@@ -210,6 +220,7 @@ function parseEbayTransactions(grid) {
     return { error: missingMessage('This looks like an eBay transaction report', headers, ['Item subtotal', 'Final value fee - fixed', 'Final value fee - variable']) + ' In Seller Hub go to Payments, Reports, Transaction report, Customize column settings, and include the final value fee columns.' };
   }
   const orders = [];
+  const accountExpenses = [];
   const warnings = ['eBay collected tax is left out of profit. It is tax eBay remits. Seller collected tax is tracked as sales tax. Fees are the report\'s own final value fee columns, not an estimate. Column names are the ones sellers paste in eBay Community posts; eBay\'s help page does not publish the CSV headers.'];
   const byOrder = new Map();
   let lastOrder = null;
@@ -223,7 +234,7 @@ function parseEbayTransactions(grid) {
     const line = idx + 2;
     const rawType = String(rec.type ?? '').trim();
     const type = rawType.toLowerCase();
-    const orderNo = String(rec.order_number || rec.legacy_order_id || '').trim();
+    const orderNo = cleanEbayOrderNo(rec.order_number || rec.legacy_order_id);
     const sale = blankMoney(rec.item_subtotal);
     const ship = blankMoney(rec.shipping_and_handling || rec.postage_and_packaging);
     const sellerTax = blankMoney(rec.seller_collected_tax);
@@ -250,6 +261,27 @@ function parseEbayTransactions(grid) {
     }
 
     if (type === 'order' || type === 'refund' || type.startsWith('claim')) {
+      const isClaim = type.startsWith('claim');
+      let refundCents = Math.abs(sale) + Math.abs(ship);
+      if (type !== 'order') {
+        const grossRaw = blankMoney(rec.gross_transaction_amount);
+        const netRaw = blankMoney(rec.net_amount);
+        if (!Number.isFinite(grossRaw) || !Number.isFinite(netRaw)) {
+          warnings.push(`Line ${line} (${rawType || 'blank type'}) was skipped: a money value could not be read.`);
+          return;
+        }
+        // A claim or refund that gives money back to the seller is a credit, not a refund.
+        if (grossRaw > 0 || netRaw > 0) {
+          warnings.push(`Line ${line} (${rawType}) is a credit of ${moneyLabel(grossRaw || netRaw)} back to you, not a refund. It was not counted.`);
+          return;
+        }
+        // Some rows carry the amount only in Gross or Net, with "--" in the item columns.
+        if (!refundCents) refundCents = Math.abs(grossRaw) || Math.abs(netRaw);
+        if (!refundCents) {
+          warnings.push(`Line ${line} (${rawType}) has no amount, so it was not counted.`);
+          return;
+        }
+      }
       const order = {
         date: toIsoDate(rec.transaction_creation_date || rec.date),
         channel: 'eBay',
@@ -257,23 +289,76 @@ function parseEbayTransactions(grid) {
         sku: rec.custom_label || '',
         orderId: orderNo,
         _qty: Math.abs(sale) > 0 && Number(rec.quantity) > 0 ? Number(rec.quantity) : 0,
-        _saleCents: Math.abs(sale),
+        _saleCents: type === 'order' ? Math.abs(sale) : refundCents - Math.abs(ship),
         _shipCents: Math.abs(ship),
         _taxCents: Math.abs(sellerTax),
-        _feeCents: type === 'refund' ? 0 : Math.abs(fees),
+        _feeCents: type === 'refund' || isClaim ? 0 : Math.abs(fees),
         _shipPaidCents: 0,
-        status: type === 'refund' ? 'Refunded' : 'Completed',
+        status: type === 'refund' || isClaim ? 'Refunded' : 'Completed',
         feeSource: 'import',
       };
       orders.push(order);
       if (orderNo) byOrder.set(orderNo, order);
-      if (type !== 'refund') lastOrder = order;
+      if (type === 'order') lastOrder = order;
       return;
     }
 
     const cost = Math.abs(ship) || Math.abs(fees) || Math.abs(blankMoney(rec.net_amount)) || Math.abs(blankMoney(rec.gross_transaction_amount));
-    const target = findOrder(orderNo);
+    if (isEbayMoneyMovement(type)) {
+      warnings.push(`Line ${line} (${rawType}) is money moving in or out of your eBay balance, not a cost${cost ? ` (${moneyLabel(cost)} on the row)` : ''}. It was not counted.`);
+      return;
+    }
+    const isCharge = /^charge\b/.test(type);
+    const isShippingRow = /ship|label|postage/.test(type);
+    // A Charge is money eBay took from the seller's payment method, and a fee row with no
+    // order number belongs to the account, not to whichever order happens to be above it.
+    if (isCharge || (!isShippingRow && !orderNo)) {
+      if (cost) {
+        const title = String(rec.item_title || '').trim();
+        accountExpenses.push({
+          date: toIsoDate(rec.transaction_creation_date || rec.date),
+          channel: 'eBay',
+          item: `eBay account expense: ${title && !isEbayItemContinuation(title.toLowerCase()) ? title : rawType}`,
+          sku: '',
+          orderId: '',
+          qty: 1,
+          salePrice: 0,
+          shippingCollected: 0,
+          salesTax: 0,
+          customFeeOverride: cost / 100,
+          shippingPaid: 0,
+          status: 'Completed',
+          feeSource: 'import',
+        });
+        warnings.push(`Line ${line} (${rawType}) ${isCharge ? 'is an account-level charge' : 'is not tied to an order'}. ${moneyLabel(cost)} was counted as a separate account expense, not an order fee.`);
+      } else {
+        warnings.push(`Line ${line} (${rawType}) was skipped. It is not an order or an item row.`);
+      }
+      return;
+    }
+    const target = orderNo ? byOrder.get(orderNo) : lastOrder;
     const kind = /ship|label|postage/.test(type) ? 'shipping you paid' : 'a fee';
+    // The row names an order that is not in this file (for example an earlier month's order).
+    // Keep the cost, but on its own row rather than charging it to an unrelated order.
+    if (!target && orderNo && cost) {
+      accountExpenses.push({
+        date: toIsoDate(rec.transaction_creation_date || rec.date),
+        channel: 'eBay',
+        item: `eBay ${rawType} for order ${orderNo} (order not in this file)`,
+        sku: '',
+        orderId: '',
+        qty: 1,
+        salePrice: 0,
+        shippingCollected: 0,
+        salesTax: 0,
+        customFeeOverride: kind.startsWith('shipping') ? 0 : cost / 100,
+        shippingPaid: kind.startsWith('shipping') ? cost / 100 : 0,
+        status: 'Completed',
+        feeSource: 'import',
+      });
+      warnings.push(`Line ${line} (${rawType}) belongs to order ${orderNo}, which is not in this file. ${moneyLabel(cost)} was counted as ${kind} on its own row.`);
+      return;
+    }
     if (target && cost) {
       if (kind.startsWith('shipping')) target._shipPaidCents += cost;
       else target._feeCents += cost;
@@ -283,7 +368,7 @@ function parseEbayTransactions(grid) {
     }
   });
 
-  const built = orders.filter(order => order._saleCents || order._feeCents || order._shipCents || order._shipPaidCents).map(order => ({
+  const built = orders.filter(order => order._saleCents || order._feeCents || order._shipCents || order._shipPaidCents || order.status === 'Refunded').map(order => ({
     date: order.date,
     channel: 'eBay',
     item: order.item,
@@ -298,7 +383,8 @@ function parseEbayTransactions(grid) {
     status: order.status,
     feeSource: 'import',
   }));
-  if (!built.length) return { error: 'No eBay order rows were found. Export the Transaction report with Type and Item subtotal included.' };
+  built.push(...accountExpenses);
+  if (!built.length) return { error: 'No eBay order rows were found. Export the Transaction report with Type and Item subtotal included.', warnings };
   return { format: 'ebay_transactions', orders: built, warnings, error: null, formatLabel: 'eBay transaction report' };
 }
 
