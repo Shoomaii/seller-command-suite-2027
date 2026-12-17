@@ -305,3 +305,45 @@ test('Etsy and Whatnot reports with note lines above the header are still detect
     assert.deepEqual(summarizeLedger(withNotes.orders).totals, summarizeLedger(plain.orders).totals);
   }
 });
+
+function legacyReport(...lines) {
+  return ingestLedgerCsv([
+    'Type,Order number,Legacy order ID,Item subtotal,Final Value Fee - fixed,Net amount',
+    ...lines,
+  ].join('\n'));
+}
+
+test('eBay placeholders preserve the legacy link and a partial refund counts the original once', () => {
+  for (const blank of ['--', '-', '—', 'N/A', '']) {
+    const parsed = legacyReport(
+      `Refund,${blank},L1,-12,0,-12`,
+      `Order,${blank},L1,40,2,38`,
+    );
+    const summary = summarizeLedger(parsed.orders);
+    assert.equal(summary.totals.gross1099kCents, 2800);
+    assert.equal(reconcile1099k(summary).totals.estimatedBox1aCents, 4000);
+    assert.equal(summary.totals.netProfitCents, 2600);
+    assert.deepEqual(parsed.orders.map(o => o.orderId), ['L1']);
+  }
+});
+
+test('eBay claims, labels and fees with only a legacy ID follow the identified sale in either order', () => {
+  const rows = ['Claim,--,L1,-40,0,-40', 'Shipping label,--,L1,--,--,-4.5',
+    'Other fee,--,L1,--,--,-1', 'Order,A,L1,40,2,38', 'Order,B,L2,20,1,19'];
+  for (const input of [rows, [...rows].reverse()]) {
+    const { orders } = legacyReport(...input);
+    assert.equal(orders.length, 2);
+    const a = orders.find(o => o.orderId === 'A');
+    const b = orders.find(o => o.orderId === 'B');
+    assert.deepEqual([a.status, a.shippingPaid, a.customFeeOverride], ['Refunded', 4.5, 3]);
+    assert.deepEqual([b.status, b.shippingPaid, b.customFeeOverride], ['Completed', 0, 1]);
+  }
+});
+
+test('eBay ambiguous legacy links and unnumbered postage do not charge an arbitrary sale', () => {
+  const { orders, warnings } = legacyReport('Order,A,L1,40,2,38', 'Order,B,L1,20,1,19',
+    'Shipping label,--,L1,--,--,-3', 'Shipping label,--,--,--,--,-4');
+  assert.deepEqual(orders.filter(o => o.orderId).map(o => o.shippingPaid), [0, 0]);
+  assert.equal(orders.reduce((sum, o) => sum + o.shippingPaid, 0), 7);
+  assert.match(warnings.join(' '), /ambiguous/i);
+});
