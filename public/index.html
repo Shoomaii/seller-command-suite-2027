@@ -1169,16 +1169,28 @@ function parseEbayTransactions(grid) {
   let lastOrder = null;
   const pendingCosts = [];
 
-  const findOrder = (orderNo) => {
-    if (orderNo && byOrder.has(orderNo)) return byOrder.get(orderNo);
-    return lastOrder;
-  };
+  // An adjustment can precede its sale. Resolve only unambiguous pairs from the report.
+  const aliases = new Map();
+  const primaryIds = new Set();
+  let saleCount = 0;
+  for (const rec of records) {
+    const primary = cleanEbayOrderNo(rec.order_number);
+    const legacy = cleanEbayOrderNo(rec.legacy_order_id);
+    if (primary) primaryIds.add(primary);
+    if (!primary || !legacy || isEbayMoneyMovement(String(rec.type || '').trim().toLowerCase())) continue;
+    aliases.set(legacy, aliases.has(legacy) && aliases.get(legacy) !== primary ? null : primary);
+  }
 
   records.forEach((rec, idx) => {
     const line = rec._line || idx + 2;
     const rawType = String(rec.type ?? '').trim();
     const type = rawType.toLowerCase();
-    const orderNo = cleanEbayOrderNo(rec.order_number || rec.legacy_order_id);
+    const primary = cleanEbayOrderNo(rec.order_number);
+    const legacy = cleanEbayOrderNo(rec.legacy_order_id);
+    const ambiguous = !primary && !!legacy && (aliases.get(legacy) === null ||
+      (primaryIds.has(legacy) && aliases.get(legacy) !== legacy));
+    if (ambiguous) warnings.push(`Line ${line}: ambiguous legacy order ID ${legacy}. Check this row separately.`);
+    const orderNo = primary || (ambiguous ? '' : aliases.get(legacy) || legacy);
     const sale = blankMoney(rec.item_subtotal);
     const ship = blankMoney(rec.shipping_and_handling || rec.postage_and_packaging);
     const sellerTax = blankMoney(rec.seller_collected_tax);
@@ -1196,7 +1208,7 @@ function parseEbayTransactions(grid) {
       && (!isBlankCell(rec.item_title) || Math.abs(sale) > 0);
 
     if (isEbayItemContinuation(type) || repeatedOrderItemRow) {
-      const target = orderNo ? byOrder.get(orderNo) : lastOrder;
+      const target = orderNo ? byOrder.get(orderNo) : (ambiguous ? null : lastOrder);
       if (!target || (orderNo && target.orderId && target.orderId !== orderNo)) {
         warnings.push(`Line ${line} (item row, type "${rawType || '--'}") was skipped: no order row above it to attach the item to.`);
         return;
@@ -1253,7 +1265,10 @@ function parseEbayTransactions(grid) {
       };
       orders.push(order);
       if (orderNo && type === 'order') { byOrder.set(orderNo, order); salesByOrder.set(orderNo, order); }
-      if (type === 'order') lastOrder = order;
+      if (type === 'order') {
+        lastOrder = order;
+        saleCount++;
+      }
       return;
     }
 
@@ -1290,21 +1305,21 @@ function parseEbayTransactions(grid) {
       }
       return;
     }
-    pendingCosts.push({ line, rawType, orderNo, cost, isShippingRow, date: rec.transaction_creation_date || rec.date });
+    pendingCosts.push({ line, rawType, orderNo, cost, isShippingRow, ambiguous, date: rec.transaction_creation_date || rec.date });
   });
 
   // Linked after every row is read, because reports are often newest first, so a label or
   // fee can appear above its order, and a claim row can sit between them.
-  for (const { line, rawType, orderNo, cost, isShippingRow, date } of pendingCosts) {
-    const target = orderNo ? (salesByOrder.get(orderNo) || byOrder.get(orderNo)) : lastOrder;
+  for (const { line, rawType, orderNo, cost, isShippingRow, ambiguous, date } of pendingCosts) {
+    const target = orderNo ? (salesByOrder.get(orderNo) || byOrder.get(orderNo)) : (saleCount === 1 && !ambiguous ? lastOrder : null);
     const kind = isShippingRow ? 'shipping you paid' : 'a fee';
-    // The row names an order that is not in this file (for example an earlier month's order).
-    // Keep the cost, but on its own row rather than charging it to an unrelated order.
-    if (!target && orderNo && cost) {
+    // Keep missing or ambiguous links separate. Only infer unnumbered postage for a single sale.
+    if (!target && cost && (orderNo || saleCount > 1 || ambiguous)) {
+      const reason = orderNo ? `for order ${orderNo} (order not in this file)` : 'without a unique order';
       accountExpenses.push({
         date: toIsoDate(date),
         channel: 'eBay',
-        item: `eBay ${rawType} for order ${orderNo} (order not in this file)`,
+        item: `eBay ${rawType} ${reason}`,
         sku: '',
         orderId: '',
         qty: 1,
@@ -1316,7 +1331,8 @@ function parseEbayTransactions(grid) {
         status: 'Completed',
         feeSource: 'import',
       });
-      warnings.push(`Line ${line} (${rawType}) belongs to order ${orderNo}, which is not in this file. ${moneyLabel(cost)} was counted as ${kind} on its own row.`);
+      const detail = orderNo ? `belongs to order ${orderNo}, which is not in this file` : 'has no unique order';
+      warnings.push(`Line ${line} (${rawType}) ${detail}. ${moneyLabel(cost)} was counted as ${kind} on its own row.`);
       continue;
     }
     if (target && cost) {
