@@ -465,13 +465,56 @@ function dollarsToCents(value) {
   return Number.isFinite(n) ? Math.round(n * 100) : 0;
 }
 
+function paymentCents(row) {
+  return dollarsToCents(row.salePrice) + dollarsToCents(row.shippingCollected);
+}
+
+// Reserve refunds with an unambiguous SKU first. For order-level amounts
+// only the total is known, so apportion the remaining cents and flag it.
+function refundShares(sales, refunds, total, original, warnings, id) {
+  if (total >= original) return sales.map(paymentCents);
+  if (sales.length === 1) return [total];
+  const shares = new Map();
+  const bySku = new Map();
+  for (const sale of sales) {
+    const sku = String(sale.sku || '').trim();
+    if (!isBlankCell(sku)) bySku.set(sku, bySku.has(sku) ? null : sale);
+  }
+  let unassigned = total;
+  for (const refund of refunds) {
+    const sale = bySku.get(String(refund.sku || '').trim());
+    if (!sale) continue;
+    const used = shares.get(sale) || 0;
+    const take = Math.min(paymentCents(sale) - used, paymentCents(refund));
+    shares.set(sale, used + take);
+    unassigned -= take;
+  }
+  if (unassigned) {
+    warnings.push(`Order ${id}: ${moneyLabel(unassigned)} could not be tied to a single item. Check the proportional refund allocation before using item profits.`);
+    const balance = original - total + unassigned;
+    let cumulative = 0;
+    let allocated = 0;
+    // Round cumulative shares so the last cent is neither lost nor duplicated.
+    const sorted = sales.slice().sort((a, b) =>
+      String(a.sku).localeCompare(String(b.sku)) || paymentCents(a) - paymentCents(b));
+    for (const sale of sorted) {
+      const used = shares.get(sale) || 0;
+      cumulative += paymentCents(sale) - used;
+      const target = Math.round(unassigned * cumulative / balance);
+      shares.set(sale, used + (target - allocated));
+      allocated = target;
+    }
+  }
+  return sales.map(sale => shares.get(sale) || 0);
+}
+
 /** A refund with the same order id as a sale is applied to that sale once. */
 export function netImportedRefunds(orders) {
   const groups = new Map();
   const loose = [];
   for (const order of orders) {
     const id = String(order.orderId || '').trim();
-    if (!id) { loose.push(order); continue; }
+    if (isBlankCell(id)) { loose.push(order); continue; }
     if (!groups.has(id)) groups.set(id, []);
     groups.get(id).push(order);
   }
@@ -484,28 +527,30 @@ export function netImportedRefunds(orders) {
       out.push(...group);
       continue;
     }
-    const sale = sales[0];
     out.push(...sales);
-    let refundCents = refunds.reduce((sum, order) => sum + dollarsToCents(order.salePrice) + dollarsToCents(order.shippingCollected), 0);
-    const original = dollarsToCents(sale.salePrice) + dollarsToCents(sale.shippingCollected);
+    const refundCents = refunds.reduce((sum, row) => sum + paymentCents(row), 0);
+    const original = sales.reduce((sum, row) => sum + paymentCents(row), 0);
+    const shares = refundShares(sales, refunds, refundCents, original, warnings, id);
+    sales.forEach((sale, index) => {
+      const amount = shares[index];
+      if (!amount) return;
+      if (amount === paymentCents(sale)) {
+        sale.status = 'Refunded';
+        return;
+      }
+      const saleCents = dollarsToCents(sale.salePrice);
+      const fromSale = Math.min(saleCents, amount);
+      sale.salePrice = (saleCents - fromSale) / 100;
+      sale.shippingCollected = (dollarsToCents(sale.shippingCollected) - (amount - fromSale)) / 100;
+      sale.reportedRefundCents = (sale.reportedRefundCents || 0) + amount;
+    });
     if (refundCents >= original) {
-      sale.status = 'Refunded';
       warnings.push(`Order ${id}: a refund of ${moneyLabel(refundCents)} was netted against the ${moneyLabel(original)} sale, so that payment is counted once.`);
       if (refundCents > original) {
         warnings.push(`Order ${id}: the refund was ${moneyLabel(refundCents - original)} larger than the sale in this file. Only the sale amount was netted.`);
       }
     } else {
-      let saleCents = dollarsToCents(sale.salePrice);
-      let shipCents = dollarsToCents(sale.shippingCollected);
-      const takeSale = Math.min(saleCents, refundCents);
-      saleCents -= takeSale;
-      refundCents -= takeSale;
-      const takeShip = Math.min(shipCents, refundCents);
-      shipCents -= takeShip;
-      sale.salePrice = saleCents / 100;
-      sale.shippingCollected = shipCents / 100;
-      sale.reportedRefundCents = (sale.reportedRefundCents || 0) + (original - saleCents - shipCents);
-      warnings.push(`Order ${id}: a partial refund of ${moneyLabel(original - saleCents - shipCents)} was netted against the sale. The 1099-K estimate still includes the original payment once.`);
+      warnings.push(`Order ${id}: a partial refund of ${moneyLabel(refundCents)} was netted against the sale. The 1099-K estimate still includes the original payment once.`);
     }
   }
   return { orders: out, warnings };
