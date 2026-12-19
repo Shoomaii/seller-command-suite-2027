@@ -347,3 +347,55 @@ test('eBay ambiguous legacy links and unnumbered postage do not charge an arbitr
   assert.equal(orders.reduce((sum, o) => sum + o.shippingPaid, 0), 7);
   assert.match(warnings.join(' '), /ambiguous/i);
 });
+
+test('Whatnot refunds follow the matching SKU even when other lines come first', () => {
+  const header = 'Transaction Type,Order ID,SKU,Buyer Paid,Post Coupon Price,Transaction Amount';
+  const a = 'Order Earnings,W1,A,10,10,';
+  const b = 'Order Earnings,W1,B,30,28,';
+  const r = 'Order Refund,W1,B,,,-25';
+  for (const rows of [[a, b, r], [r, b, a], [b, r, a]]) {
+    const parsed = ingestLedgerCsv([header, ...rows].join('\n'));
+    const totals = reconcile1099k(summarizeLedger(parsed.orders)).totals;
+    assert.equal(totals.completedGrossCents, 1500);
+    assert.equal(totals.refundedGrossCents, 2500);
+    assert.equal(totals.estimatedBox1aCents, 4000);
+    const bySku = Object.fromEntries(parsed.orders.map(x => [x.sku, x]));
+    assert.equal(bySku.A.salePrice, 10);
+    assert.equal(bySku.B.salePrice, 3);
+    assert.equal(bySku.B.shippingCollected, 2);
+  }
+});
+
+test('Repeated and order-wide refunds conserve cents across all sales, including shipping', () => {
+  const base = 'Transaction Type,Order ID,SKU,Buyer Paid,Post Coupon Price,Transaction Amount\n'
+    + 'Order Earnings,W1,A,10,10,\nOrder Earnings,W1,B,30,28,\n';
+  for (const [sku, value, remaining] of [['', '24.99', 1501], ['B', '35.00', 500], ['', '40.00', 0], ['', '42.00', 0]]) {
+    const parsed = ingestLedgerCsv(base + 'Order Refund,W1,' + sku + ',,,-20\nOrder Refund,W1,' + sku + ',,,-' + (Number(value) - 20).toFixed(2));
+    const totals = reconcile1099k(summarizeLedger(parsed.orders)).totals;
+    assert.equal(totals.completedGrossCents, remaining);
+    assert.equal(totals.refundedGrossCents, 4000 - remaining);
+    assert.equal(totals.estimatedBox1aCents, 4000);
+    assert.equal(parsed.warnings.some(w => /larger than/.test(w)), value === '42.00');
+    if (remaining) assert.ok(parsed.warnings.some(w => /allocat/i.test(w)));
+  }
+});
+
+test('Whatnot placeholder order IDs do not link unrelated transactions', () => {
+  for (const id of ['--', '-', '—', '']) {
+    const parsed = ingestLedgerCsv('Transaction Type,Order ID,SKU,Buyer Paid,Post Coupon Price,Transaction Amount\n'
+      + `Order Earnings,${id},A,10,10,\nOrder Refund,${id},B,,,-5`);
+    assert.deepEqual(parsed.orders.map(x => [x.sku, x.salePrice]), [['A', 10], ['B', 5]]);
+  }
+});
+
+test('Duplicate SKUs use a flagged proportional split and distinct SKU credits take priority', () => {
+  const header = 'Transaction Type,Order ID,SKU,Buyer Paid,Post Coupon Price,Transaction Amount';
+  const lines = ['Order Earnings,W,X,10,10,', 'Order Earnings,W,X,30,30,', 'Order Earnings,W,Y,20,20,'];
+  const refunds = ['Order Refund,W,X,,,-20', 'Order Refund,W,Y,,,-20'];
+  for (const rows of [[...lines, ...refunds], [...refunds, ...lines].reverse(), [...refunds, ...lines]]) {
+    const parsed = ingestLedgerCsv([header, ...rows].join('\n'));
+    assert.ok(parsed.warnings.some(w => /allocat/i.test(w)));
+    assert.deepEqual(parsed.orders.filter(x => x.status === 'Completed').map(x => x.salePrice).sort((a, b) => a - b), [5, 15]);
+    assert.equal(parsed.orders.find(x => x.sku === 'Y').status, 'Refunded');
+  }
+});
