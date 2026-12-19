@@ -405,6 +405,8 @@ function detectCsvDelimiter(text) {
   return (semis > 0 && commas === 0) ? ';' : ',';
 }
 
+export const SALE_PRICE_HEADERS = ['sale_price', 'price', 'item_price', 'gross_sale', 'subtotal', 'order_value', 'item_total', 'items_total', 'sold_for'];
+
 export function parseCsvWithMeta(text) {
   const clean = String(text || '').replace(/^\uFEFF/, '');
   const delim = detectCsvDelimiter(clean);
@@ -468,7 +470,7 @@ export function parseCsvWithMeta(text) {
     item: ['item', 'title', 'product', 'product_name', 'description', 'item_title', 'lineitem_name'],
     qty: ['qty', 'quantity', 'units', 'number_of_items'],
     // Etsy's sold-orders export calls the item total "Order Value"; Shopify's orders export calls it "Subtotal".
-    salePrice: ['sale_price', 'price', 'item_price', 'gross_sale', 'subtotal', 'order_value', 'item_total', 'items_total', 'sold_for'],
+    salePrice: SALE_PRICE_HEADERS,
     shippingCollected: ['shipping_collected', 'buyer_shipping', 'shipping_charged', 'shipping_and_handling', 'shipping'],
     cogs: ['cogs', 'item_cost', 'cost', 'cost_of_goods'],
     shippingPaid: ['shipping_paid', 'label_cost', 'shipping_cost', 'postage'],
