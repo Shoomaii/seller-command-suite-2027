@@ -399,3 +399,68 @@ test('Duplicate SKUs use a flagged proportional split and distinct SKU credits t
     assert.equal(parsed.orders.find(x => x.sku === 'Y').status, 'Refunded');
   }
 });
+
+test('marketplace headers determine the separator even when notes use other punctuation', () => {
+  for (const [file, format] of [
+    ['ebay-transactions', 'ebay_transactions'],
+    ['etsy-statement', 'etsy_statement'],
+    ['whatnot-orders', 'whatnot_orders'],
+  ]) {
+    const csv = fixture(file + '.csv');
+    const expected = ingestLedgerCsv(csv).orders;
+    for (const delimiter of [',', ';']) {
+      const note = delimiter === ',' ? 'Export; check totals' : 'December 1, 2026';
+      // Leave the comma inside the quoted Etsy date alone.
+      const report = csv.replace(/"[^"]*"|,/g, token => token === ',' ? delimiter : token);
+      const result = ingestLedgerCsv(note + '\r\n\r\n' + report);
+      assert.equal(result.format, format);
+      assert.deepEqual(result.orders, expected);
+      assert.equal(result.delimiter, delimiter);
+    }
+  }
+});
+
+test('eBay decimal commas and the line number survive a dated preamble', () => {
+  const parsed = ingestLedgerCsv('Generated December 1, 2026\nType;Order number;Item subtotal;Final value fee - fixed\nOrder;E1;10,00;0,40\nPayout;E2;10,00;0');
+  assert.equal(parsed.orders.length, 1);
+  assert.equal(parsed.orders[0].salePrice, 10);
+  assert.equal(parsed.orders[0].customFeeOverride, 0.40);
+  assert.match(parsed.warnings.join(' '), /Line 4 .Payout/);
+  assert.equal(parsed.delimiter, ';');
+});
+
+test('an item or SKU that names an export column cannot replace the ledger header', () => {
+  for (const price of ['Sale Price', 'Subtotal', 'Sold For']) {
+    const parsed = ingestLedgerCsv('Date,Channel,Item,SKU,' + price +
+      '\n2026-01-01,Etsy,Pin,A,5\n2026-01-02,Etsy,Item subtotal,Type,6');
+    assert.equal(parsed.format, 'generic');
+    assert.deepEqual(parsed.orders.map(o => Number(o.salePrice)), [5, 6]);
+  }
+});
+
+test('Whatnot preserves fully discounted items and distinguishes missing item prices', () => {
+  const parsed = ingestLedgerCsv('Transaction Type,Post Coupon Price,Original Item Price,Buyer Paid\n' +
+    'Order Earnings,0.00,15,5\nOrder Earnings,--,15,20\nOrder Earnings,,,7');
+  assert.deepEqual(parsed.orders.map(o => [o.salePrice, o.shippingCollected]), [[0, 5], [15, 5], [7, 0]]);
+});
+
+test('Whatnot flags unreadable fee taxes instead of losing the other tax silently', () => {
+  const parsed = ingestLedgerCsv('Transaction Type,Buyer Paid,Commission Fee,Tax on Commission,Tax on Payment Processing Fee\n' +
+    'Order Earnings,20,2,0.50,invalid\nOrder Earnings,25,2,invalid,0.10\nOrder Earnings,10,1,0.20,0.05');
+  assert.deepEqual(parsed.orders.map(o => o.customFeeOverride), [1.25]);
+  assert.match(parsed.warnings.join(' '), /Line 2 .*skipped/);
+  assert.match(parsed.warnings.join(' '), /Line 3 .*skipped/);
+});
+
+test('Whatnot reports each unreadable adjustment even if no orders remain', () => {
+  const header = 'Transaction Type,Buyer Paid,Transaction Amount,Tax on Commission\n';
+  const rows = 'Order Refund,,oops,\nTips,,oops,\nShipping Charge,,oops,\nOrder Earnings,20,,oops';
+  for (const valid of ['', '\nOrder Earnings,10,,0']) {
+    const parsed = ingestLedgerCsv(header + rows + valid);
+    assert.equal(parsed.orders.length, valid ? 1 : 0);
+    assert.equal(Boolean(parsed.error), !valid);
+    for (const line of [2, 3, 4, 5]) {
+      assert.ok(parsed.columnWarnings.some(w => w.includes('Line ' + line + ' ') && w.includes('skipped')));
+    }
+  }
+});
