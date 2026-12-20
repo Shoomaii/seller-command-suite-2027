@@ -560,6 +560,8 @@ function detectCsvDelimiter(text) {
   return (semis > 0 && commas === 0) ? ';' : ',';
 }
 
+const SALE_PRICE_HEADERS = ['sale_price', 'price', 'item_price', 'gross_sale', 'subtotal', 'order_value', 'item_total', 'items_total', 'sold_for'];
+
 function parseCsvWithMeta(text) {
   const clean = String(text || '').replace(/^\uFEFF/, '');
   const delim = detectCsvDelimiter(clean);
@@ -623,7 +625,7 @@ function parseCsvWithMeta(text) {
     item: ['item', 'title', 'product', 'product_name', 'description', 'item_title', 'lineitem_name'],
     qty: ['qty', 'quantity', 'units', 'number_of_items'],
     // Etsy's sold-orders export calls the item total "Order Value"; Shopify's orders export calls it "Subtotal".
-    salePrice: ['sale_price', 'price', 'item_price', 'gross_sale', 'subtotal', 'order_value', 'item_total', 'items_total', 'sold_for'],
+    salePrice: SALE_PRICE_HEADERS,
     shippingCollected: ['shipping_collected', 'buyer_shipping', 'shipping_charged', 'shipping_and_handling', 'shipping'],
     cogs: ['cogs', 'item_cost', 'cost', 'cost_of_goods'],
     shippingPaid: ['shipping_paid', 'label_cost', 'shipping_cost', 'postage'],
@@ -987,18 +989,10 @@ function readGrid(clean) {
   physical.push({ line: rowLine, cells: row });
   const unclosedQuote = inQuotes;
 
-  // Marketplace reports can start with note lines, so look for the header row by name,
-  // and pick the delimiter from that row (or the first row that has one).
+  // Keep physical line numbers for warnings after skipping blank lines and notes.
   const nonEmpty = physical.filter(r => r.cells.some(c => c.text.trim() !== ''));
   if (!nonEmpty.length) return { headers: [], records: [], unclosedQuote, preambleLines: 0 };
-  let delim = ',';
-  for (const r of nonEmpty) {
-    const commas = r.cells.filter(c => c.sep === ',').length;
-    const semis = r.cells.filter(c => c.sep === ';').length;
-    if (semis > 0 && commas === 0) { delim = ';'; break; }
-    if (commas > 0) { delim = ','; break; }
-  }
-  const split = r => {
+  const split = (r, delim) => {
     const out = [];
     let cur = '';
     for (const c of r.cells) {
@@ -1009,20 +1003,32 @@ function readGrid(clean) {
     out.push(cur);
     return out;
   };
+  // Notes may contain punctuation unrelated to the CSV format. Choose the
+  // separator together with the header, before looking at any money values.
   let headerPos = 0;
-  if (!looksLikeMarketplaceHeader(split(nonEmpty[0]).map(headerKey))) {
-    const found = nonEmpty.findIndex(r => looksLikeMarketplaceHeader(split(r).map(headerKey)));
-    if (found > 0) headerPos = found;
+  let delimiter = ',';
+  header: for (const [index, row] of nonEmpty.entries()) {
+    for (const sep of [',', ';']) {
+      if (!row.cells.some(c => c.sep === sep)) continue;
+      const keys = split(row, sep).map(headerKey);
+      if (looksLikeMarketplaceHeader(keys)) {
+        headerPos = index;
+        delimiter = sep;
+        break header;
+      }
+      // A valid ledger may contain marketplace column names as product data.
+      if (index === 0 && keys.some(key => SALE_PRICE_HEADERS.includes(key))) break header;
+    }
   }
   const preambleLines = headerPos > 0 ? nonEmpty[headerPos].line - 1 : 0;
-  const rows = nonEmpty.slice(headerPos).map(r => ({ line: r.line, cols: split(r) }));
+  const rows = nonEmpty.slice(headerPos).map(r => ({ line: r.line, cols: split(r, delimiter) }));
   const headers = rows[0].cols.map(headerKey);
   const records = rows.slice(1).map(r => {
     const rec = { _line: r.line };
     headers.forEach((h, idx) => { if (h) rec[h] = (r.cols[idx] || '').trim(); });
     return rec;
   });
-  return { headers, records, unclosedQuote, preambleLines };
+  return { headers, records, unclosedQuote, preambleLines, delimiter };
 }
 
 function has(headers, key) {
@@ -1470,34 +1476,37 @@ function parseWhatnotOrders(grid) {
   }
   const orders = [];
   const warnings = ['Whatnot fees are the Commission Fee and Payment Processing Fee on the report. Buyer Paid minus Post Coupon Price is stored as shipping collected, and that remainder also includes any buyer-paid tax the report does not split out.'];
+  function readable(rec, ...values) {
+    if (values.every(Number.isFinite)) return true;
+    warnings.push(`Line ${rec._line} (Whatnot ${rec.transaction_type}) had an unreadable money value and was skipped.`);
+    return false;
+  }
   records.forEach(rec => {
     const type = String(rec.transaction_type || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ');
     const date = toIsoDate(rec.order_placed_at_utc || rec.transaction_completed_at_utc || rec.date);
     if (type === 'order earnings' || type === 'order_earnings') {
-      const price = blankMoney(rec.post_coupon_price || rec.original_item_price);
+      const priceCell = isBlankCell(rec.post_coupon_price) ? rec.original_item_price : rec.post_coupon_price;
+      const price = blankMoney(priceCell);
       const buyer = blankMoney(rec.buyer_paid);
       const commission = blankMoney(rec.commission_fee);
       const processing = blankMoney(rec.payment_processing_fee);
       const feeTax = blankMoney(rec.tax_on_commission) + blankMoney(rec.tax_on_payment_processing_fee);
       const shipPaid = blankMoney(rec.shipping_fee);
       const cogs = blankMoney(rec.cost_of_goods);
-      if (![price, buyer, commission, processing, shipPaid, cogs].every(Number.isFinite)) {
-        warnings.push('A Whatnot order row had a money value that could not be read and was skipped.');
-        return;
-      }
-      const sale = price || Math.max(0, buyer);
+      if (!readable(rec, price, buyer, commission, processing, feeTax, shipPaid, cogs)) return;
+      const sale = isBlankCell(priceCell) ? Math.max(0, buyer) : price;
       orders.push({
         date, channel: 'Whatnot', item: rec.listing_title || 'Whatnot order', sku: rec.sku || '',
         orderId: String(rec.order_id || '').trim(),
         qty: rec.quantity_sold || '1', salePrice: sale / 100,
         shippingCollected: Math.max(0, buyer - sale) / 100,
-        customFeeOverride: Math.max(0, commission + processing + (Number.isFinite(feeTax) ? feeTax : 0)) / 100,
+        customFeeOverride: Math.max(0, commission + processing + feeTax) / 100,
         shippingPaid: Math.abs(shipPaid) / 100, cogs: Math.abs(cogs) / 100, status: 'Completed',
         feeSource: 'import',
       });
     } else if (type === 'order refund' || type === 'order_refund') {
       const amount = blankMoney(rec.transaction_amount || rec.buyer_paid || rec.post_coupon_price);
-      if (!Number.isFinite(amount) || amount === 0) return;
+      if (!readable(rec, amount) || amount === 0) return;
       orders.push({
         date, channel: 'Whatnot', item: rec.listing_title || 'Whatnot refund', sku: rec.sku || '',
         orderId: String(rec.order_id || '').trim(),
@@ -1505,11 +1514,11 @@ function parseWhatnotOrders(grid) {
       });
     } else if (type === 'tips' || type === 'tip') {
       const amount = blankMoney(rec.transaction_amount || rec.buyer_paid);
-      if (!Number.isFinite(amount) || amount === 0) return;
+      if (!readable(rec, amount) || amount === 0) return;
       orders.push({ date, channel: 'Whatnot', item: 'Tip', salePrice: Math.abs(amount) / 100, customFeeOverride: 0, status: 'Completed', feeSource: 'import' });
     } else if (type === 'shipping charge' || type === 'shipping_charge') {
       const amount = blankMoney(rec.transaction_amount || rec.shipping_fee);
-      if (!Number.isFinite(amount) || amount === 0) return;
+      if (!readable(rec, amount) || amount === 0) return;
       orders.push({
         date, channel: 'Whatnot', item: 'Shipping charge', salePrice: 0,
         shippingPaid: Math.abs(amount) / 100, customFeeOverride: 0, status: 'Completed', feeSource: 'import',
@@ -1518,7 +1527,7 @@ function parseWhatnotOrders(grid) {
       warnings.push(`A Whatnot row of type "${rec.transaction_type}" was skipped. It is not an order, refund, tip, or shipping charge.`);
     }
   });
-  if (!orders.length) return { error: 'No Whatnot order, refund, tip, or shipping rows were found.' };
+  if (!orders.length) return { error: 'No usable Whatnot order, refund, tip, or shipping rows were found.', warnings };
   return { format: 'whatnot_orders', orders, warnings, error: null, formatLabel: 'Whatnot weekly orders report' };
 }
 
@@ -1544,7 +1553,7 @@ function ingestLedgerCsv(text) {
       orders: netted.orders,
       warnings,
       columnWarnings: warnings,
-      delimiter: ',',
+      delimiter: grid.delimiter,
       dateConflict: null,
       unclosedQuote: false,
     };
