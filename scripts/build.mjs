@@ -55,13 +55,16 @@ function renderHtml({ isPro }) {
     ? '2027 Seller Profit & Fee Workbench (Offline)'
     : '2027 Seller Profit & Fee Workbench — Free Preview';
   const engineCode = isPro ? rawEngineSource : freeEngineSource;
+  const metaDescription = isPro
+    ? ''
+    : '\n<meta name="description" content="Free calculator for Etsy, eBay, Whatnot, Poshmark, Shopify, Amazon and Stripe sellers. Estimate platform fees, profit per sale and 1099-K totals in a browser."/>';
 
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>${title}</title>
+<title>${title}</title>${metaDescription}
 <style>
   :root {
     --bg: #f8fafc; --card: #ffffff; --ink: #0f172a; --muted: #475569;
