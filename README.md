@@ -14,6 +14,10 @@ npm run package
 - Listing copy: [`LISTINGS_ETSY_GUMROAD_PAYHIP.md`](./LISTINGS_ETSY_GUMROAD_PAYHIP.md)
 - Launch steps: [`LAUNCH.md`](./LAUNCH.md)
 
+For an optional offline release check with Playwright, Chromium and Python 3 already available, run `node tests/browser.cjs` after packaging. Set `CHROMIUM_PATH` for a custom executable. The check extracts the ZIP into a temporary folder and intercepts preview upgrade clicks locally.
+
+The sample button leaves the browser's saved ledger alone. Calculate or save explicitly to replace it. For full recovery keep the project JSON. The accountant CSV records fees as fixed amounts and appends a Linked Refund Already Netted column for payments already reduced by a linked refund. Do not deduct that amount again. Older CSVs without this field cannot recover those adjustments.
+
 ## Release settings
 
 - Checkout URL, one place: `checkoutUrl` in [`suite.config.json`](./suite.config.json). `npm run build` bakes it into the free page. Leave it `""` until the Payhip product exists; the page then says "Buy link coming soon". `SUITE_CHECKOUT_URL`, when set, overrides the file.
