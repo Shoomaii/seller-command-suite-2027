@@ -110,7 +110,7 @@
       <button type="button" class="btn" id="btnSample">Load 2027 Sample Orders</button>
       <label style="display:inline-flex;align-items:center;gap:6px;margin:0;">Est. Tax Rate % <input id="taxRate" type="number" min="0" max="60" value="25" style="width:74px;"/></label>
     </div>
-    <textarea id="csvInput" placeholder="Paste CSV rows here or click Load 2027 Sample Orders..."></textarea>
+    <textarea id="csvInput" placeholder="Paste rows, drop a CSV here or click Load 2027 Sample Orders..."></textarea>
     <div class="btn-row">
       <button type="button" class="btn btn-primary" id="btnRun">Calculate profit and 1099-K estimate</button>
       <button type="button" class="btn btn-upgrade" id="btnExportCsv" >Unlock CSV Export ($9)</button>
@@ -119,6 +119,7 @@
       
     </div>
     <div id="batchError" class="alert alert-error hidden" role="alert"></div>
+
     <div id="batchWarn" class="alert alert-warn hidden" role="status"></div>
     <div id="staleBadge" class="alert alert-warn hidden" role="status">Inputs changed since your last calculation. Click <strong>Calculate profit and 1099-K estimate</strong> to refresh.</div>
 
@@ -285,7 +286,7 @@ function isKnownChannel(raw) {
 
 function normalizeChannel(raw) {
   const s = String(raw || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-  if (CHANNELS[s]) return s;
+  if (Object.hasOwn(CHANNELS, s)) return s;
   if (s.includes('etsy') && s.includes('offsite')) return 'etsy_offsite_15';
   if (s.includes('etsy')) return 'etsy';
   if (s.includes('ebay')) return 'ebay';
@@ -367,8 +368,8 @@ const DEFAULT_FEE_SETTINGS = {
 
 function normalizeFeeSettings(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
-  const tier = WHATNOT_US_RATES[src.whatnotTier] ? src.whatnotTier : 'standard';
-  const category = WHATNOT_US_RATES[tier][src.whatnotCategory] != null ? src.whatnotCategory : 'other';
+  const tier = Object.hasOwn(WHATNOT_US_RATES, src.whatnotTier) ? src.whatnotTier : 'standard';
+  const category = Object.hasOwn(WHATNOT_US_RATES[tier], src.whatnotCategory) ? src.whatnotCategory : 'other';
   const ebayCategory = ['most', 'books', 'cards', 'coins', 'jewelry'].includes(src.ebayCategory) ? src.ebayCategory : 'most';
   const ebayStore = src.ebayStore === 'starter' || src.ebayStore === 'basic' ? src.ebayStore : 'none';
   const etsyOffsite = src.etsyOffsite === '12' || src.etsyOffsite === '15' ? src.etsyOffsite : 'off';
@@ -525,7 +526,7 @@ function calculateOrderProfit(order, feeSettings) {
     month: monthKey,
     channel: channelId,
     channelLabel: describeChannel(channelId, settings, order),
-    reportedRefundCents: Math.max(0, Math.round(Number(order.reportedRefundCents) || 0)),
+    reportedRefundCents: Math.max(0, Math.round(Number(order.reportedRefundCents ?? toCents(order.linkedRefund)) || 0)),
     sku: String(order.sku || '').trim(),
     item: String(order.item || '').trim() || 'Untitled Item',
     qty,
@@ -633,7 +634,8 @@ function parseCsvWithMeta(text) {
     adSpend: ['ad_spend', 'ads', 'promoted_fee', 'marketing'],
     otherCosts: ['other_costs', 'supplies', 'packaging', 'other_expense'],
     salesTax: ['sales_tax', 'seller_collected_tax', 'tax_collected', 'buyer_paid_tax'],
-    customFeeOverride: ['platform_fee', 'fee_override', 'fees'],
+    customFeeOverride: ['platform_fee', 'fee_override', 'fees', 'platform_payment_fees'],
+    linkedRefund: ['linked_refund_already_netted'],
     status: ['status', 'order_status', 'financial_status'],
   };
   const headerFor = field => {
@@ -659,6 +661,7 @@ function parseCsvWithMeta(text) {
   const orders = rows.slice(1).map((cols, idx) => {
     const map = {};
     headers.forEach((h, idx) => { map[h] = (cols[idx] || '').trim(); });
+    const customFeeOverride = pick(map, KEYS.customFeeOverride);
     return {
       rowNumber: idx + 2,
       date: pick(map, KEYS.date),
@@ -672,7 +675,9 @@ function parseCsvWithMeta(text) {
       shippingPaid: pick(map, KEYS.shippingPaid),
       adSpend: pick(map, KEYS.adSpend),
       otherCosts: pick(map, KEYS.otherCosts),
-      customFeeOverride: pick(map, KEYS.customFeeOverride),
+      customFeeOverride,
+      feeSource: customFeeOverride !== '' ? 'import' : undefined,
+      linkedRefund: pick(map, KEYS.linkedRefund),
       salesTax: pick(map, KEYS.salesTax),
       status: pick(map, KEYS.status),
     };
@@ -747,7 +752,7 @@ function summarizeLedger(orders, { taxRatePct = 25, feeSettings } = {}) {
   const byMonth = {};
 
   // Values that would otherwise turn into $0.00 or a wrong fee table without anyone noticing.
-  const moneyFields = [['salePrice', 'Sale Price'], ['shippingCollected', 'Shipping Collected'], ['cogs', 'COGS'], ['shippingPaid', 'Shipping Paid'], ['adSpend', 'Ad Spend'], ['otherCosts', 'Other Costs'], ['salesTax', 'Sales Tax'], ['customFeeOverride', 'Platform Fee']];
+  const moneyFields = [['salePrice', 'Sale Price'], ['shippingCollected', 'Shipping Collected'], ['cogs', 'COGS'], ['shippingPaid', 'Shipping Paid'], ['adSpend', 'Ad Spend'], ['otherCosts', 'Other Costs'], ['salesTax', 'Sales Tax'], ['customFeeOverride', 'Platform Fee'], ['linkedRefund', 'Linked Refund Already Netted']];
   const badMoney = [];
   const unknownChannels = new Map();
   orders.forEach((o, i) => {
@@ -755,7 +760,7 @@ function summarizeLedger(orders, { taxRatePct = 25, feeSettings } = {}) {
     for (const [key, label] of moneyFields) {
       if (!Number.isFinite(parseMoneyCents(o[key]))) badMoney.push(`${where} ${label} "${o[key]}"`);
     }
-    if (!isKnownChannel(o.channel)) {
+    if (!isKnownChannel(o.channel) && (o.customFeeOverride == null || o.customFeeOverride === '')) {
       const name = String(o.channel).trim();
       unknownChannels.set(name, (unknownChannels.get(name) || 0) + 1);
     }
@@ -945,10 +950,14 @@ function toIsoDate(raw) {
   return s;
 }
 
+// Explicit zero is a value. Only a blank or placeholder permits a fallback.
+function firstValue(...cells) {
+  return cells.find(cell => !isBlankCell(cell));
+}
+
 function blankMoney(value) {
-  const s = String(value ?? '').trim();
-  if (!s || s === '--' || s === '-' || s === '—') return 0;
-  const cents = parseMoneyCents(s);
+  if (isBlankCell(value)) return 0;
+  const cents = parseMoneyCents(String(value).trim());
   return Number.isFinite(cents) ? cents : NaN;
 }
 
@@ -1199,7 +1208,7 @@ function parseEbayTransactions(grid) {
     if (ambiguous) warnings.push(`Line ${line}: ambiguous legacy order ID ${legacy}. Check this row separately.`);
     const orderNo = primary || (ambiguous ? '' : aliases.get(legacy) || legacy);
     const sale = blankMoney(rec.item_subtotal);
-    const ship = blankMoney(rec.shipping_and_handling || rec.postage_and_packaging);
+    const ship = blankMoney(firstValue(rec.shipping_and_handling, rec.postage_and_packaging));
     const sellerTax = blankMoney(rec.seller_collected_tax);
     const fees = sumKeys(rec, presentFees);
     if (![sale, ship, sellerTax, fees].every(Number.isFinite)) {
@@ -1256,7 +1265,7 @@ function parseEbayTransactions(grid) {
         }
       }
       const order = {
-        date: toIsoDate(rec.transaction_creation_date || rec.date),
+        date: toIsoDate(firstValue(rec.transaction_creation_date, rec.date)),
         channel: 'eBay',
         item: rec.item_title || 'eBay order',
         sku: rec.custom_label || '',
@@ -1292,7 +1301,7 @@ function parseEbayTransactions(grid) {
       if (cost) {
         const title = String(rec.item_title || '').trim();
         accountExpenses.push({
-          date: toIsoDate(rec.transaction_creation_date || rec.date),
+          date: toIsoDate(firstValue(rec.transaction_creation_date, rec.date)),
           channel: 'eBay',
           item: `eBay account expense: ${title && !isEbayItemContinuation(title.toLowerCase()) ? title : rawType}`,
           sku: '',
@@ -1312,7 +1321,7 @@ function parseEbayTransactions(grid) {
       }
       return;
     }
-    pendingCosts.push({ line, rawType, orderNo, cost, isShippingRow, ambiguous, date: rec.transaction_creation_date || rec.date });
+    pendingCosts.push({ line, rawType, orderNo, cost, isShippingRow, ambiguous, date: firstValue(rec.transaction_creation_date, rec.date) });
   });
 
   // Linked after every row is read, because reports are often newest first, so a label or
@@ -1484,7 +1493,7 @@ function parseWhatnotOrders(grid) {
   }
   records.forEach(rec => {
     const type = String(rec.transaction_type || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ');
-    const date = toIsoDate(rec.order_placed_at_utc || rec.transaction_completed_at_utc || rec.date);
+    const date = toIsoDate(firstValue(rec.order_placed_at_utc, rec.transaction_completed_at_utc, rec.date));
     if (type === 'order earnings' || type === 'order_earnings') {
       const priceCell = isBlankCell(rec.post_coupon_price) ? rec.original_item_price : rec.post_coupon_price;
       const price = blankMoney(priceCell);
@@ -1506,7 +1515,7 @@ function parseWhatnotOrders(grid) {
         feeSource: 'import',
       });
     } else if (type === 'order refund' || type === 'order_refund') {
-      const amount = blankMoney(rec.transaction_amount || rec.buyer_paid || rec.post_coupon_price);
+      const amount = blankMoney(firstValue(rec.transaction_amount, rec.buyer_paid, rec.post_coupon_price));
       if (!readable(rec, amount) || amount === 0) return;
       orders.push({
         date, channel: 'Whatnot', item: rec.listing_title || 'Whatnot refund', sku: rec.sku || '',
@@ -1514,11 +1523,11 @@ function parseWhatnotOrders(grid) {
         salePrice: Math.abs(amount) / 100, status: 'Refunded', feeSource: 'import',
       });
     } else if (type === 'tips' || type === 'tip') {
-      const amount = blankMoney(rec.transaction_amount || rec.buyer_paid);
+      const amount = blankMoney(firstValue(rec.transaction_amount, rec.buyer_paid));
       if (!readable(rec, amount) || amount === 0) return;
       orders.push({ date, channel: 'Whatnot', item: 'Tip', salePrice: Math.abs(amount) / 100, customFeeOverride: 0, status: 'Completed', feeSource: 'import' });
     } else if (type === 'shipping charge' || type === 'shipping_charge') {
-      const amount = blankMoney(rec.transaction_amount || rec.shipping_fee);
+      const amount = blankMoney(firstValue(rec.transaction_amount, rec.shipping_fee));
       if (!readable(rec, amount) || amount === 0) return;
       orders.push({
         date, channel: 'Whatnot', item: 'Shipping charge', salePrice: 0,
@@ -1684,6 +1693,7 @@ function showWarnings(list) {
 }
 
 function invalidateResults() {
+  uploadSeq += 1;
   lastSummary = null;
   if (IS_PRO) {
     btnExportCsvEl.disabled = true;
@@ -1730,7 +1740,8 @@ function renderLedgerRows() {
   }
 }
 
-function runBatch() {
+function runBatch(save = true) {
+  uploadSeq += 1;
   clearError();
   staleBadgeEl.classList.add('hidden');
   const parsed = ingestLedgerCsv(csvInputEl.value);
@@ -1811,7 +1822,7 @@ function runBatch() {
   if (IS_PRO) {
     btnExportCsvEl.disabled = false;
     btnExportMdEl.disabled = false;
-    persistProject();
+    if (save) persistProject();
   }
 }
 
@@ -1820,33 +1831,53 @@ function projectState() {
   return { version: 1, savedAt: new Date().toISOString(), csv: csvInputEl.value, taxRate: taxRateEl.value, feeSettings: readFeeSettings() };
 }
 function persistProject() {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(projectState())); } catch (err) { /* private mode or blocked storage */ }
+  const warning = document.getElementById('storageWarning');
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(projectState()));
+    warning.classList.add('hidden');
+  } catch {
+    warning.classList.remove('hidden');
+  }
 }
 function restoreProject(data) {
-  if (!data || data.version !== 1) return false;
-  csvInputEl.value = String(data.csv || '');
-  if (data.taxRate != null) taxRateEl.value = data.taxRate;
-  applyFeeSettings(data.feeSettings);
+  if (data?.version !== 1 || typeof data.csv !== 'string') return false;
+  invalidateResults();
+  clearError();
+  resultsAreaEl.classList.add('hidden');
+  staleBadgeEl.classList.add('hidden');
+  csvInputEl.value = data.csv;
+  taxRateEl.value = data.taxRate ?? taxRateEl.defaultValue;
+  applyFeeSettings(normalizeFeeSettings(data.feeSettings));
   updateSingle();
-  if (String(csvInputEl.value || '').trim()) runBatch();
+  if (data.csv.trim()) runBatch();
+  else persistProject();
   return true;
 }
 
-csvInputEl.addEventListener('input', () => { uploadSeq += 1; invalidateResults(); });
+csvInputEl.addEventListener('input', invalidateResults);
 taxRateEl.addEventListener('input', invalidateResults);
 taxRateEl.addEventListener('change', invalidateResults);
 
 document.getElementById('btnSample').addEventListener('click', () => {
-  uploadSeq += 1;
   csvInputEl.value = SAMPLE_CSV;
-  runBatch();
+  runBatch(false); // Exploring the sample must not overwrite a saved ledger.
 });
-document.getElementById('btnRun').addEventListener('click', runBatch);
+document.getElementById('btnRun').addEventListener('click', () => runBatch());
 document.getElementById('btnMore').addEventListener('click', () => { shownRows += 200; renderLedgerRows(); });
 
-document.getElementById('csvFile').addEventListener('change', async e => {
-  const input = e.target;
-  const f = input.files?.[0];
+document.getElementById('csvFile').addEventListener('change', e => {
+  loadCsvFile(e.target.files?.[0]);
+  e.target.value = '';
+});
+csvInputEl.addEventListener('dragover', e => {
+  if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+});
+csvInputEl.addEventListener('drop', e => {
+  if (!e.dataTransfer.files.length) return;
+  e.preventDefault();
+  loadCsvFile(e.dataTransfer.files[0]);
+});
+async function loadCsvFile(f) {
   if (!f) return;
   const seq = ++uploadSeq;
   try {
@@ -1860,10 +1891,8 @@ document.getElementById('csvFile').addEventListener('change', async e => {
     resultsAreaEl.classList.add('hidden');
     if (IS_PRO) { btnExportCsvEl.disabled = true; btnExportMdEl.disabled = true; }
     showError('Could not read file: ' + (err?.message || 'unknown read error'));
-  } finally {
-    input.value = '';
   }
-});
+}
 
 
 function scrollToUpgrade() {
