@@ -129,7 +129,7 @@ export function isKnownChannel(raw) {
 
 export function normalizeChannel(raw) {
   const s = String(raw || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-  if (CHANNELS[s]) return s;
+  if (Object.hasOwn(CHANNELS, s)) return s;
   if (s.includes('etsy') && s.includes('offsite')) return 'etsy_offsite_15';
   if (s.includes('etsy')) return 'etsy';
   if (s.includes('ebay')) return 'ebay';
@@ -211,8 +211,8 @@ export const DEFAULT_FEE_SETTINGS = {
 
 export function normalizeFeeSettings(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
-  const tier = WHATNOT_US_RATES[src.whatnotTier] ? src.whatnotTier : 'standard';
-  const category = WHATNOT_US_RATES[tier][src.whatnotCategory] != null ? src.whatnotCategory : 'other';
+  const tier = Object.hasOwn(WHATNOT_US_RATES, src.whatnotTier) ? src.whatnotTier : 'standard';
+  const category = Object.hasOwn(WHATNOT_US_RATES[tier], src.whatnotCategory) ? src.whatnotCategory : 'other';
   const ebayCategory = ['most', 'books', 'cards', 'coins', 'jewelry'].includes(src.ebayCategory) ? src.ebayCategory : 'most';
   const ebayStore = src.ebayStore === 'starter' || src.ebayStore === 'basic' ? src.ebayStore : 'none';
   const etsyOffsite = src.etsyOffsite === '12' || src.etsyOffsite === '15' ? src.etsyOffsite : 'off';
@@ -369,7 +369,7 @@ export function calculateOrderProfit(order, feeSettings) {
     month: monthKey,
     channel: channelId,
     channelLabel: describeChannel(channelId, settings, order),
-    reportedRefundCents: Math.max(0, Math.round(Number(order.reportedRefundCents) || 0)),
+    reportedRefundCents: Math.max(0, Math.round(Number(order.reportedRefundCents ?? toCents(order.linkedRefund)) || 0)),
     sku: String(order.sku || '').trim(),
     item: String(order.item || '').trim() || 'Untitled Item',
     qty,
@@ -477,7 +477,8 @@ export function parseCsvWithMeta(text) {
     adSpend: ['ad_spend', 'ads', 'promoted_fee', 'marketing'],
     otherCosts: ['other_costs', 'supplies', 'packaging', 'other_expense'],
     salesTax: ['sales_tax', 'seller_collected_tax', 'tax_collected', 'buyer_paid_tax'],
-    customFeeOverride: ['platform_fee', 'fee_override', 'fees'],
+    customFeeOverride: ['platform_fee', 'fee_override', 'fees', 'platform_payment_fees'],
+    linkedRefund: ['linked_refund_already_netted'],
     status: ['status', 'order_status', 'financial_status'],
   };
   const headerFor = field => {
@@ -503,6 +504,7 @@ export function parseCsvWithMeta(text) {
   const orders = rows.slice(1).map((cols, idx) => {
     const map = {};
     headers.forEach((h, idx) => { map[h] = (cols[idx] || '').trim(); });
+    const customFeeOverride = pick(map, KEYS.customFeeOverride);
     return {
       rowNumber: idx + 2,
       date: pick(map, KEYS.date),
@@ -516,7 +518,9 @@ export function parseCsvWithMeta(text) {
       shippingPaid: pick(map, KEYS.shippingPaid),
       adSpend: pick(map, KEYS.adSpend),
       otherCosts: pick(map, KEYS.otherCosts),
-      customFeeOverride: pick(map, KEYS.customFeeOverride),
+      customFeeOverride,
+      feeSource: customFeeOverride !== '' ? 'import' : undefined,
+      linkedRefund: pick(map, KEYS.linkedRefund),
       salesTax: pick(map, KEYS.salesTax),
       status: pick(map, KEYS.status),
     };
@@ -591,7 +595,7 @@ export function summarizeLedger(orders, { taxRatePct = 25, feeSettings } = {}) {
   const byMonth = {};
 
   // Values that would otherwise turn into $0.00 or a wrong fee table without anyone noticing.
-  const moneyFields = [['salePrice', 'Sale Price'], ['shippingCollected', 'Shipping Collected'], ['cogs', 'COGS'], ['shippingPaid', 'Shipping Paid'], ['adSpend', 'Ad Spend'], ['otherCosts', 'Other Costs'], ['salesTax', 'Sales Tax'], ['customFeeOverride', 'Platform Fee']];
+  const moneyFields = [['salePrice', 'Sale Price'], ['shippingCollected', 'Shipping Collected'], ['cogs', 'COGS'], ['shippingPaid', 'Shipping Paid'], ['adSpend', 'Ad Spend'], ['otherCosts', 'Other Costs'], ['salesTax', 'Sales Tax'], ['customFeeOverride', 'Platform Fee'], ['linkedRefund', 'Linked Refund Already Netted']];
   const badMoney = [];
   const unknownChannels = new Map();
   orders.forEach((o, i) => {
@@ -599,7 +603,7 @@ export function summarizeLedger(orders, { taxRatePct = 25, feeSettings } = {}) {
     for (const [key, label] of moneyFields) {
       if (!Number.isFinite(parseMoneyCents(o[key]))) badMoney.push(`${where} ${label} "${o[key]}"`);
     }
-    if (!isKnownChannel(o.channel)) {
+    if (!isKnownChannel(o.channel) && (o.customFeeOverride == null || o.customFeeOverride === '')) {
       const name = String(o.channel).trim();
       unknownChannels.set(name, (unknownChannels.get(name) || 0) + 1);
     }
@@ -764,7 +768,7 @@ export function toAccountantCsv(summary) {
     'Date', 'Month', 'Channel', 'SKU', 'Item', 'Qty', 'Status',
     'Sale Price', 'Shipping Collected', 'Gross Collected', 'COGS',
     'Platform & Payment Fees', 'Shipping Paid', 'Ad Spend', 'Other Costs', 'Sales Tax',
-    'Net Profit', 'Margin %', 'ROI %',
+    'Net Profit', 'Margin %', 'ROI %', 'Linked Refund Already Netted',
   ];
   const lines = [header.join(',')];
   for (const r of summary.rows) {
@@ -782,6 +786,7 @@ export function toAccountantCsv(summary) {
       (r.netProfitCents / 100).toFixed(2),
       r.marginPct.toFixed(2),
       r.roiPct.toFixed(2),
+      ((r.reportedRefundCents || 0) / 100).toFixed(2),
     ].map(esc).join(','));
   }
   return lines.join('\n') + '\n';
