@@ -38,10 +38,14 @@ export function toIsoDate(raw) {
   return s;
 }
 
+// Explicit zero is a value. Only a blank or placeholder permits a fallback.
+function firstValue(...cells) {
+  return cells.find(cell => !isBlankCell(cell));
+}
+
 function blankMoney(value) {
-  const s = String(value ?? '').trim();
-  if (!s || s === '--' || s === '-' || s === '—') return 0;
-  const cents = parseMoneyCents(s);
+  if (isBlankCell(value)) return 0;
+  const cents = parseMoneyCents(String(value).trim());
   return Number.isFinite(cents) ? cents : NaN;
 }
 
@@ -292,7 +296,7 @@ function parseEbayTransactions(grid) {
     if (ambiguous) warnings.push(`Line ${line}: ambiguous legacy order ID ${legacy}. Check this row separately.`);
     const orderNo = primary || (ambiguous ? '' : aliases.get(legacy) || legacy);
     const sale = blankMoney(rec.item_subtotal);
-    const ship = blankMoney(rec.shipping_and_handling || rec.postage_and_packaging);
+    const ship = blankMoney(firstValue(rec.shipping_and_handling, rec.postage_and_packaging));
     const sellerTax = blankMoney(rec.seller_collected_tax);
     const fees = sumKeys(rec, presentFees);
     if (![sale, ship, sellerTax, fees].every(Number.isFinite)) {
@@ -349,7 +353,7 @@ function parseEbayTransactions(grid) {
         }
       }
       const order = {
-        date: toIsoDate(rec.transaction_creation_date || rec.date),
+        date: toIsoDate(firstValue(rec.transaction_creation_date, rec.date)),
         channel: 'eBay',
         item: rec.item_title || 'eBay order',
         sku: rec.custom_label || '',
@@ -385,7 +389,7 @@ function parseEbayTransactions(grid) {
       if (cost) {
         const title = String(rec.item_title || '').trim();
         accountExpenses.push({
-          date: toIsoDate(rec.transaction_creation_date || rec.date),
+          date: toIsoDate(firstValue(rec.transaction_creation_date, rec.date)),
           channel: 'eBay',
           item: `eBay account expense: ${title && !isEbayItemContinuation(title.toLowerCase()) ? title : rawType}`,
           sku: '',
@@ -405,7 +409,7 @@ function parseEbayTransactions(grid) {
       }
       return;
     }
-    pendingCosts.push({ line, rawType, orderNo, cost, isShippingRow, ambiguous, date: rec.transaction_creation_date || rec.date });
+    pendingCosts.push({ line, rawType, orderNo, cost, isShippingRow, ambiguous, date: firstValue(rec.transaction_creation_date, rec.date) });
   });
 
   // Linked after every row is read, because reports are often newest first, so a label or
@@ -577,7 +581,7 @@ function parseWhatnotOrders(grid) {
   }
   records.forEach(rec => {
     const type = String(rec.transaction_type || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ');
-    const date = toIsoDate(rec.order_placed_at_utc || rec.transaction_completed_at_utc || rec.date);
+    const date = toIsoDate(firstValue(rec.order_placed_at_utc, rec.transaction_completed_at_utc, rec.date));
     if (type === 'order earnings' || type === 'order_earnings') {
       const priceCell = isBlankCell(rec.post_coupon_price) ? rec.original_item_price : rec.post_coupon_price;
       const price = blankMoney(priceCell);
@@ -599,7 +603,7 @@ function parseWhatnotOrders(grid) {
         feeSource: 'import',
       });
     } else if (type === 'order refund' || type === 'order_refund') {
-      const amount = blankMoney(rec.transaction_amount || rec.buyer_paid || rec.post_coupon_price);
+      const amount = blankMoney(firstValue(rec.transaction_amount, rec.buyer_paid, rec.post_coupon_price));
       if (!readable(rec, amount) || amount === 0) return;
       orders.push({
         date, channel: 'Whatnot', item: rec.listing_title || 'Whatnot refund', sku: rec.sku || '',
@@ -607,11 +611,11 @@ function parseWhatnotOrders(grid) {
         salePrice: Math.abs(amount) / 100, status: 'Refunded', feeSource: 'import',
       });
     } else if (type === 'tips' || type === 'tip') {
-      const amount = blankMoney(rec.transaction_amount || rec.buyer_paid);
+      const amount = blankMoney(firstValue(rec.transaction_amount, rec.buyer_paid));
       if (!readable(rec, amount) || amount === 0) return;
       orders.push({ date, channel: 'Whatnot', item: 'Tip', salePrice: Math.abs(amount) / 100, customFeeOverride: 0, status: 'Completed', feeSource: 'import' });
     } else if (type === 'shipping charge' || type === 'shipping_charge') {
-      const amount = blankMoney(rec.transaction_amount || rec.shipping_fee);
+      const amount = blankMoney(firstValue(rec.transaction_amount, rec.shipping_fee));
       if (!readable(rec, amount) || amount === 0) return;
       orders.push({
         date, channel: 'Whatnot', item: 'Shipping charge', salePrice: 0,

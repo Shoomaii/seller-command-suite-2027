@@ -170,7 +170,7 @@ function renderHtml({ isPro }) {
       <button type="button" class="btn" id="btnSample">Load 2027 Sample Orders</button>
       <label style="display:inline-flex;align-items:center;gap:6px;margin:0;">Est. Tax Rate % <input id="taxRate" type="number" min="0" max="60" value="25" style="width:74px;"/></label>
     </div>
-    <textarea id="csvInput" placeholder="Paste CSV rows here or click Load 2027 Sample Orders..."></textarea>
+    <textarea id="csvInput" placeholder="Paste rows, drop a CSV here or click Load 2027 Sample Orders..."></textarea>
     <div class="btn-row">
       <button type="button" class="btn btn-primary" id="btnRun">Calculate profit and 1099-K estimate</button>
       <button type="button" class="btn ${isPro ? '' : 'btn-upgrade'}" id="btnExportCsv" ${isPro ? 'disabled' : ''}>${isPro ? 'Download Accountant Ledger CSV' : 'Unlock CSV Export ($9)'}</button>
@@ -179,6 +179,7 @@ function renderHtml({ isPro }) {
       ${isPro ? '<label class="btn" style="margin:0;">Load project file<input type="file" id="projectFile" accept="application/json,.json" style="display:none"/></label>' : ''}
     </div>
     <div id="batchError" class="alert alert-error hidden" role="alert"></div>
+${isPro ? '    <div id="storageWarning" class="alert alert-warn hidden" role="status">Browser save failed. Use Save project file before closing.</div>' : ''}
     <div id="batchWarn" class="alert alert-warn hidden" role="status"></div>
     <div id="staleBadge" class="alert alert-warn hidden" role="status">Inputs changed since your last calculation. Click <strong>Calculate profit and 1099-K estimate</strong> to refresh.</div>
 
@@ -338,6 +339,7 @@ function showWarnings(list) {
 }
 
 function invalidateResults() {
+  uploadSeq += 1;
   lastSummary = null;
   if (IS_PRO) {
     btnExportCsvEl.disabled = true;
@@ -384,7 +386,8 @@ function renderLedgerRows() {
   }
 }
 
-function runBatch() {
+function runBatch(save = true) {
+  uploadSeq += 1;
   clearError();
   staleBadgeEl.classList.add('hidden');
   const parsed = ingestLedgerCsv(csvInputEl.value);
@@ -465,7 +468,7 @@ function runBatch() {
   if (IS_PRO) {
     btnExportCsvEl.disabled = false;
     btnExportMdEl.disabled = false;
-    persistProject();
+    if (save) persistProject();
   }
 }
 
@@ -474,33 +477,53 @@ function projectState() {
   return { version: 1, savedAt: new Date().toISOString(), csv: csvInputEl.value, taxRate: taxRateEl.value, feeSettings: readFeeSettings() };
 }
 function persistProject() {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(projectState())); } catch (err) { /* private mode or blocked storage */ }
+  const warning = document.getElementById('storageWarning');
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(projectState()));
+    warning.classList.add('hidden');
+  } catch {
+    warning.classList.remove('hidden');
+  }
 }
 function restoreProject(data) {
-  if (!data || data.version !== 1) return false;
-  csvInputEl.value = String(data.csv || '');
-  if (data.taxRate != null) taxRateEl.value = data.taxRate;
-  applyFeeSettings(data.feeSettings);
+  if (data?.version !== 1 || typeof data.csv !== 'string') return false;
+  invalidateResults();
+  clearError();
+  resultsAreaEl.classList.add('hidden');
+  staleBadgeEl.classList.add('hidden');
+  csvInputEl.value = data.csv;
+  taxRateEl.value = data.taxRate ?? taxRateEl.defaultValue;
+  applyFeeSettings(normalizeFeeSettings(data.feeSettings));
   updateSingle();
-  if (String(csvInputEl.value || '').trim()) runBatch();
+  if (data.csv.trim()) runBatch();
+  else persistProject();
   return true;
 }
 
-csvInputEl.addEventListener('input', () => { uploadSeq += 1; invalidateResults(); });
+csvInputEl.addEventListener('input', invalidateResults);
 taxRateEl.addEventListener('input', invalidateResults);
 taxRateEl.addEventListener('change', invalidateResults);
 
 document.getElementById('btnSample').addEventListener('click', () => {
-  uploadSeq += 1;
   csvInputEl.value = SAMPLE_CSV;
-  runBatch();
+  runBatch(false); // Exploring the sample must not overwrite a saved ledger.
 });
-document.getElementById('btnRun').addEventListener('click', runBatch);
+document.getElementById('btnRun').addEventListener('click', () => runBatch());
 document.getElementById('btnMore').addEventListener('click', () => { shownRows += 200; renderLedgerRows(); });
 
-document.getElementById('csvFile').addEventListener('change', async e => {
-  const input = e.target;
-  const f = input.files?.[0];
+document.getElementById('csvFile').addEventListener('change', e => {
+  loadCsvFile(e.target.files?.[0]);
+  e.target.value = '';
+});
+csvInputEl.addEventListener('dragover', e => {
+  if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+});
+csvInputEl.addEventListener('drop', e => {
+  if (!e.dataTransfer.files.length) return;
+  e.preventDefault();
+  loadCsvFile(e.dataTransfer.files[0]);
+});
+async function loadCsvFile(f) {
   if (!f) return;
   const seq = ++uploadSeq;
   try {
@@ -514,10 +537,8 @@ document.getElementById('csvFile').addEventListener('change', async e => {
     resultsAreaEl.classList.add('hidden');
     if (IS_PRO) { btnExportCsvEl.disabled = true; btnExportMdEl.disabled = true; }
     showError('Could not read file: ' + (err?.message || 'unknown read error'));
-  } finally {
-    input.value = '';
   }
-});
+}
 
 ${isPro ? `
 btnExportCsvEl.addEventListener('click', () => {
@@ -527,19 +548,21 @@ btnExportMdEl.addEventListener('click', () => {
   if (lastSummary) downloadFile('2027-schedule-c-tax-runbook.md', toScheduleCRunbook(lastSummary), 'text/markdown;charset=utf-8');
 });
 document.getElementById('btnSaveProject').addEventListener('click', () => {
+  uploadSeq += 1;
   persistProject();
   downloadFile('seller-workbench-project.json', JSON.stringify(projectState(), null, 2), 'application/json');
 });
 document.getElementById('projectFile').addEventListener('change', async e => {
   const file = e.target.files?.[0];
   if (!file) return;
+  e.target.value = '';
+  const seq = ++uploadSeq;
   try {
     const data = JSON.parse(await file.text());
+    if (seq !== uploadSeq) return;
     if (!restoreProject(data)) showError('That file is not a workbench project.');
   } catch (err) {
-    showError('Could not read the project file.');
-  } finally {
-    e.target.value = '';
+    if (seq === uploadSeq) showError('Could not read the project file.');
   }
 });
 try {
