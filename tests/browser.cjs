@@ -114,6 +114,25 @@ async function check(browser, dir) {
   assert.equal((await download(p, '#btnExportCsv')).trim().split('\n').length, 202);
   assert.equal(JSON.parse(await download(p, '#btnSaveProject')).csv, largeCsv);
 
+  // The project loader is a real button, so it can be reached and opened from the keyboard.
+  await p.focus('#btnLoadProject');
+  const [chooser] = await Promise.all([p.waitForEvent('filechooser'), p.keyboard.press('Enter')]);
+  assert.ok(chooser);
+  // A workbook saved as .xlsx gets a save-as-CSV message, not $0 rows.
+  await p.setInputFiles('#csvFile', { name: 'orders.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from('PK\u0003\u0004\u0014\u0000binary') });
+  await p.waitForSelector('#batchError:not(.hidden)');
+  assert.match(await p.innerText('#batchError'), /spreadsheet workbook/);
+  assert.ok(await p.isHidden('#resultsArea'));
+  assert.ok(await p.isDisabled('#btnExportCsv'));
+  // A Shopify orders export counts each order once at Shopify rates.
+  await p.fill('#csvInput', ['Name,Financial Status,Created at,Subtotal,Shipping,Taxes,Lineitem quantity,Lineitem name',
+    '#1001,paid,2027-01-04 10:00:00 -0800,40.00,5.00,3.20,1,Hat',
+    '#1001,,2027-01-04 10:00:00 -0800,,,,1,Scarf'].join('\n'));
+  await p.click('#btnRun');
+  assert.equal(await p.locator(rows).count(), 1);
+  assert.match(await p.locator(rows).first().innerText(), /Shopify.*\$45\.00.*\$1\.70/s);
+  assert.match(await p.innerText('#batchWarn'), /Shopify orders export/);
+
   const free = await fresh(320);
   await free.goto(fileUrl('public/index.html'));
   await free.fill('#sPrice', '10');

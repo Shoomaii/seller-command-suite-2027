@@ -87,7 +87,14 @@ export function parseMoneyCents(val) {
     if (!Number.isFinite(val)) return NaN;
     return Math.round(val * 100);
   }
-  let cleaned = String(val).trim().replace(/^\((.*)\)$/, '-$1').replace(/[$€£\s]/g, '');
+  // Currency codes and symbols are labels, not part of the amount: "USD 12.00", "12.00 CAD", "US$12", "C$12".
+  let cleaned = String(val).trim()
+    .replace(/^\((.*)\)$/, '-$1')
+    .replace(/\u2212/g, '-')
+    .replace(/^([+-]?)\s*(?:[A-Z]{3}|[A-Z]{1,2}\$)\s*(?=[\d.,(+-]|\$)/, '$1')
+    .replace(/(?<=[\d.)])\s*[A-Z]{3}$/, '')
+    .replace(/[$€£¥\s\u00a0]/g, '');
+  if (/^-?\(.*\)$/.test(cleaned)) cleaned = '-' + cleaned.replace(/^-?\((.*)\)$/, '$1');
   if (!cleaned) return 0;
   const hasComma = cleaned.includes(',');
   const hasDot = cleaned.includes('.');
@@ -106,6 +113,11 @@ export function parseMoneyCents(val) {
   }
   const num = Number(cleaned);
   return Number.isFinite(num) ? Math.round(num * 100) : NaN;
+}
+
+/** Undo the apostrophe that the accountant CSV puts before a value starting with = + - or @. */
+export function unguardCell(value) {
+  return /^'[=+\-@]/.test(value) ? value.slice(1) : value;
 }
 
 export function toCents(val) {
@@ -405,7 +417,9 @@ function detectCsvDelimiter(text) {
   return (semis > 0 && commas === 0) ? ';' : ',';
 }
 
-export const SALE_PRICE_HEADERS = ['sale_price', 'price', 'item_price', 'gross_sale', 'subtotal', 'order_value', 'item_total', 'items_total', 'sold_for'];
+// Row totals come before per-unit prices, because ledger money columns are totals for the row
+// (Etsy's sold-order-items export has both a unit Price and an Item Total).
+export const SALE_PRICE_HEADERS = ['sale_price', 'item_total', 'items_total', 'gross_sale', 'subtotal', 'order_value', 'sold_for', 'price', 'item_price'];
 
 export function parseCsvWithMeta(text) {
   const clean = String(text || '').replace(/^\uFEFF/, '');
@@ -426,7 +440,9 @@ export function parseCsvWithMeta(text) {
       } else {
         field += ch;
       }
-    } else if (ch === '"' && field === '') {
+    } else if (ch === '"' && field.trim() === '') {
+      // A quoted field may follow the spaces some tools write after a comma.
+      field = '';
       inQuotes = true;
     } else if (ch === delim) {
       row.push(field);
@@ -476,7 +492,7 @@ export function parseCsvWithMeta(text) {
     shippingPaid: ['shipping_paid', 'label_cost', 'shipping_cost', 'postage'],
     adSpend: ['ad_spend', 'ads', 'promoted_fee', 'marketing'],
     otherCosts: ['other_costs', 'supplies', 'packaging', 'other_expense'],
-    salesTax: ['sales_tax', 'seller_collected_tax', 'tax_collected', 'buyer_paid_tax'],
+    salesTax: ['sales_tax', 'seller_collected_tax', 'tax_collected', 'buyer_paid_tax', 'taxes', 'order_sales_tax'],
     customFeeOverride: ['platform_fee', 'fee_override', 'fees', 'platform_payment_fees'],
     linkedRefund: ['linked_refund_already_netted'],
     status: ['status', 'order_status', 'financial_status'],
@@ -497,18 +513,34 @@ export function parseCsvWithMeta(text) {
   if (shipCol && shipCol.key !== 'shipping_collected') {
     columnWarnings.push(`Shipping the buyer paid was read from the "${shipCol.original}" column.`);
   }
-  if (!headerFor('channel') && !headerFor('customFeeOverride')) {
+  // Store exports carry no Channel column, but the layout says which store they came from.
+  const hasHeader = key => headers.includes(key);
+  let defaultChannel = '';
+  if (!headerFor('channel')) {
+    if (hasHeader('lineitem_name') || (hasHeader('financial_status') && hasHeader('name') && hasHeader('subtotal'))) defaultChannel = 'Shopify';
+    else if (hasHeader('sale_date') && (hasHeader('order_value') || hasHeader('item_total'))) defaultChannel = 'Etsy';
+  }
+  if (defaultChannel) {
+    columnWarnings.push(`This looks like ${defaultChannel === 'Etsy' ? 'an' : 'a'} ${defaultChannel} orders export, so ${defaultChannel} fee estimates were used. Add a Channel or Platform Fee column to change that.`);
+  } else if (!headerFor('channel') && !headerFor('customFeeOverride')) {
     columnWarnings.push('No Channel column, so every order was charged Direct / Stripe fees (2.9% + $0.30). Add a Channel column (for example etsy, ebay, whatnot) or a Platform Fee column.');
   }
 
+  // Shopify writes one row per line item. Rows after the first repeat the order Name with blank order totals.
+  const shopifyOrders = defaultChannel === 'Shopify' && hasHeader('name') && saleCol;
+  const seenOrderNames = new Set();
+  let foldedLines = 0;
   const orders = rows.slice(1).map((cols, idx) => {
     const map = {};
-    headers.forEach((h, idx) => { map[h] = (cols[idx] || '').trim(); });
+    headers.forEach((h, idx) => {
+      if (h && map[h] === undefined) map[h] = unguardCell((cols[idx] || '').trim());
+    });
     const customFeeOverride = pick(map, KEYS.customFeeOverride);
     return {
       rowNumber: idx + 2,
       date: pick(map, KEYS.date),
-      channel: pick(map, KEYS.channel),
+      channel: pick(map, KEYS.channel) || defaultChannel,
+      ...(shopifyOrders ? { orderName: map.name } : {}),
       sku: pick(map, KEYS.sku),
       item: pick(map, KEYS.item),
       qty: pick(map, KEYS.qty) || '1',
@@ -525,11 +557,25 @@ export function parseCsvWithMeta(text) {
       status: pick(map, KEYS.status),
     };
   });
+  if (shopifyOrders) {
+    const kept = [];
+    for (const o of orders) {
+      const name = String(o.orderName || '').trim();
+      const repeat = name && seenOrderNames.has(name);
+      if (name) seenOrderNames.add(name);
+      delete o.orderName;
+      if (repeat && o.salePrice === '' && o.shippingCollected === '') { foldedLines += 1; continue; }
+      kept.push(o);
+    }
+    orders.splice(0, orders.length, ...kept);
+    if (foldedLines) columnWarnings.push(`${foldedLines} extra line-item row${foldedLines === 1 ? ' was' : 's were'} folded into ${foldedLines === 1 ? 'its' : 'their'} Shopify order, because the order totals are on the first row.`);
+  }
   // dd/mm/yyyy vs mm/dd/yyyy is decided once per file, then dates are rewritten as YYYY-MM-DD.
   const dateOrder = detectSlashDateOrder(orders.map(o => o.date));
   if (!dateOrder.conflict) {
     for (const o of orders) o.date = normalizeSlashDate(o.date, dateOrder.dayFirst);
   }
+  for (const o of orders) o.date = normalizeNamedDate(o.date);
   return {
     orders,
     delimiter: delim,
@@ -540,7 +586,35 @@ export function parseCsvWithMeta(text) {
   };
 }
 
-const SLASH_DATE_RE = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(\s.*)?$/;
+const SLASH_DATE_RE = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(\s.*)?$/;
+
+const MONTH_NAMES = {
+  jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
+  may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8, sep: 9, sept: 9, september: 9,
+  oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12,
+};
+
+function fullYear(text) {
+  return text.length === 2 ? 2000 + Number(text) : Number(text);
+}
+
+function ymd(year, month, day) {
+  return isValidYmd(year, month, day)
+    ? `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+    : null;
+}
+
+/** Spelled-out and slash-year dates that spreadsheets write: "Jan 4, 2027", "4 January 2027", "04-Jan-27", "2027/01/04". */
+export function normalizeNamedDate(value) {
+  const s = String(value || '').trim();
+  let m = /^(\d{4})\/(\d{1,2})\/(\d{1,2})(?:[T\s].*)?$/.exec(s);
+  if (m) return ymd(Number(m[1]), Number(m[2]), Number(m[3])) || s;
+  m = /^(?:[A-Za-z]+,?\s+)?([A-Za-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?:[T\s,].*)?$/.exec(s);
+  if (m && MONTH_NAMES[m[1].toLowerCase()]) return ymd(Number(m[3]), MONTH_NAMES[m[1].toLowerCase()], Number(m[2])) || s;
+  m = /^(\d{1,2})(?:st|nd|rd|th)?[\s-]+([A-Za-z]+)\.?[\s-]+(\d{4}|\d{2})(?:[T\s,].*)?$/.exec(s);
+  if (m && MONTH_NAMES[m[2].toLowerCase()]) return ymd(fullYear(m[3]), MONTH_NAMES[m[2].toLowerCase()], Number(m[1])) || s;
+  return s;
+}
 
 export function detectSlashDateOrder(values) {
   let dayFirst = null;
@@ -564,13 +638,16 @@ function normalizeSlashDate(value, dayFirst) {
   if (!m) return value;
   const month = Number(dayFirst ? m[2] : m[1]);
   const day = Number(dayFirst ? m[1] : m[2]);
-  const year = Number(m[3]);
-  if (!isValidYmd(year, month, day)) return value;
-  return `${m[3]}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  return ymd(fullYear(m[3]), month, day) || value;
 }
 
 export function parseCsv(text) {
   return parseCsvWithMeta(text).orders;
+}
+
+function isRealDate(value) {
+  const text = String(value ?? '').trim();
+  return text !== '' && text.toLowerCase() !== 'undated';
 }
 
 export function summarizeLedger(orders, { taxRatePct = 25, feeSettings } = {}) {
@@ -597,12 +674,21 @@ export function summarizeLedger(orders, { taxRatePct = 25, feeSettings } = {}) {
   // Values that would otherwise turn into $0.00 or a wrong fee table without anyone noticing.
   const moneyFields = [['salePrice', 'Sale Price'], ['shippingCollected', 'Shipping Collected'], ['cogs', 'COGS'], ['shippingPaid', 'Shipping Paid'], ['adSpend', 'Ad Spend'], ['otherCosts', 'Other Costs'], ['salesTax', 'Sales Tax'], ['customFeeOverride', 'Platform Fee'], ['linkedRefund', 'Linked Refund Already Netted']];
   const badMoney = [];
+  const negativeMoney = [];
+  const badDates = [];
+  let undatedCount = 0;
   const unknownChannels = new Map();
+  const anyDated = orders.some(o => isRealDate(o.date));
   orders.forEach((o, i) => {
     const where = o.rowNumber ? `line ${o.rowNumber}` : `row ${i + 1}`;
     for (const [key, label] of moneyFields) {
-      if (!Number.isFinite(parseMoneyCents(o[key]))) badMoney.push(`${where} ${label} "${o[key]}"`);
+      const cents = parseMoneyCents(o[key]);
+      if (!Number.isFinite(cents)) badMoney.push(`${where} ${label} "${o[key]}"`);
+      else if (cents < 0) negativeMoney.push(`${where} ${label} ${o[key]}`);
     }
+    const dateText = String(o.date ?? '').trim();
+    if (isRealDate(dateText) && extractMonthKey(dateText) === 'Undated') badDates.push(`${where} "${dateText}"`);
+    else if (anyDated && !isRealDate(dateText)) undatedCount += 1;
     if (!isKnownChannel(o.channel) && (o.customFeeOverride == null || o.customFeeOverride === '')) {
       const name = String(o.channel).trim();
       unknownChannels.set(name, (unknownChannels.get(name) || 0) + 1);
@@ -611,6 +697,18 @@ export function summarizeLedger(orders, { taxRatePct = 25, feeSettings } = {}) {
   const warnings = [];
   if (badMoney.length) {
     warnings.push(`${badMoney.length} money value${badMoney.length === 1 ? '' : 's'} could not be read and counted as $0.00: ${badMoney.slice(0, 5).join('; ')}${badMoney.length > 5 ? '; ...' : ''}.`);
+  }
+  if (negativeMoney.length) {
+    const refundHint = negativeMoney.some(text => / (Sale Price|Shipping Collected) /.test(text))
+      ? ' For a refund, keep the sale amount positive and set Status to Refunded on that sale.'
+      : ' Enter costs as positive numbers.';
+    warnings.push(`${negativeMoney.length} negative amount${negativeMoney.length === 1 ? ' was' : 's were'} counted as $0.00: ${negativeMoney.slice(0, 5).join('; ')}${negativeMoney.length > 5 ? '; ...' : ''}.${refundHint}`);
+  }
+  if (badDates.length) {
+    warnings.push(`${badDates.length} date${badDates.length === 1 ? '' : 's'} could not be read, so ${badDates.length === 1 ? 'that row is' : 'those rows are'} listed as Undated: ${badDates.slice(0, 5).join('; ')}${badDates.length > 5 ? '; ...' : ''}. Use YYYY-MM-DD.`);
+  }
+  if (undatedCount) {
+    warnings.push(`${undatedCount} row${undatedCount === 1 ? ' has' : 's have'} no date and ${undatedCount === 1 ? 'is' : 'are'} listed as Undated in the monthly P&L.`);
   }
   if (unknownChannels.size) {
     warnings.push(`Channel${unknownChannels.size === 1 ? '' : 's'} ${[...unknownChannels.entries()].map(([n, c]) => `"${n}" (${c})`).join(', ')} ${unknownChannels.size === 1 ? 'has' : 'have'} no fee table, so ${unknownChannels.size === 1 ? 'it was' : 'they were'} charged Direct / Stripe fees (2.9% + $0.30). Add a Platform Fee column with the real fee to override.`);

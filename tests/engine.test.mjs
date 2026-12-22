@@ -225,7 +225,7 @@ test('fee rules match the platforms\' published US fees (checked 2026-12-03)', (
 });
 
 test('unreadable money and unknown channels are reported instead of silently becoming $0 or Stripe fees', () => {
-  const parsed = parseCsvWithMeta('Date,Channel,Item,Sale Price,COGS\n2027-01-02,Mercari,Hat,"$1,250.00 USD",5\n2027-01-03,PayPal,Cap,20,abc\n2027-01-04,eBay,Pin,10,2\n');
+  const parsed = parseCsvWithMeta('Date,Channel,Item,Sale Price,COGS\n2027-01-02,Mercari,Hat,about 1250,5\n2027-01-03,PayPal,Cap,20,abc\n2027-01-04,eBay,Pin,10,2\n');
   const summary = summarizeLedger(parsed.orders);
   assert.equal(summary.warnings.length, 2);
   assert.match(summary.warnings[0], /2 money values could not be read.*line 2 Sale Price.*line 3 COGS/);
@@ -371,7 +371,8 @@ test('marketplace exports: known columns are mapped, missing price or channel co
   assert.equal(etsy.orders[0].salePrice, '25.00');
   assert.equal(etsy.orders[0].shippingCollected, '5.00');
   assert.match(etsy.columnWarnings.join('\n'), /read from the "Order Value" column/);
-  assert.match(etsy.columnWarnings.join('\n'), /No Channel column/);
+  assert.match(etsy.columnWarnings.join('\n'), /looks like an Etsy orders export/);
+  assert.equal(etsy.orders[0].channel, 'Etsy');
   const noPrice = parseCsvWithMeta('Date,Channel,Item,Amount\n2026-11-02,etsy,Jacket,50\n');
   assert.match(noPrice.columnWarnings.join('\n'), /No sale price column found/);
   const template = parseCsvWithMeta('Date,Channel,SKU,Item,Qty,Sale Price,Shipping Collected,COGS,Shipping Paid,Ad Spend,Status\n2026-11-02,etsy,A,Jacket,1,50,5,10,4,0,Completed\n');
