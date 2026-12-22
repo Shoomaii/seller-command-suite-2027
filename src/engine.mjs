@@ -139,6 +139,12 @@ export function isKnownChannel(raw) {
   return normalizeChannel(raw) !== 'stripe_direct' || DIRECT_CHANNEL_NAMES.has(s) || s.includes('stripe') || s.includes('paypal');
 }
 
+/** The seller's own name for a platform with no fee table (Mercari, Depop, a craft fair), or '' for a known one. */
+export function otherPlatformName(raw) {
+  const name = String(raw ?? '').trim();
+  return name && !isKnownChannel(name) ? name : '';
+}
+
 export function normalizeChannel(raw) {
   const s = String(raw || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
   if (Object.hasOwn(CHANNELS, s)) return s;
@@ -248,6 +254,11 @@ const WHATNOT_TIER_SHORT = {
 export function describeChannel(channelId, feeSettings, order = {}) {
   const settings = normalizeFeeSettings(feeSettings);
   const spec = CHANNELS[channelId] || CHANNELS.stripe_direct;
+  const other = channelId === 'stripe_direct' ? otherPlatformName(order.channel) : '';
+  if (other) {
+    const fileFee = order.feeSource === 'import' || (order.customFeeOverride != null && order.customFeeOverride !== '');
+    return fileFee ? `${other} (fees from the file)` : `${other} (no fee table, 2.9% + $0.30 used)`;
+  }
   if (order.feeSource === 'import') {
     if (channelId === 'etsy_offsite_15' || order.offsiteAds === true) return 'Etsy (Offsite Ads, fees from the file)';
     if (channelId === 'etsy') return 'Etsy (fees from the file)';
@@ -381,6 +392,11 @@ export function calculateOrderProfit(order, feeSettings) {
     month: monthKey,
     channel: channelId,
     channelLabel: describeChannel(channelId, settings, order),
+    channelName: String(order.channel ?? '').trim(),
+    // Each platform the seller names gets its own 1099-K line, even without a fee table.
+    channelKey: channelId === 'stripe_direct' && otherPlatformName(order.channel)
+      ? `other:${otherPlatformName(order.channel).toLowerCase()}`
+      : channelId,
     reportedRefundCents: Math.max(0, Math.round(Number(order.reportedRefundCents ?? toCents(order.linkedRefund)) || 0)),
     sku: String(order.sku || '').trim(),
     item: String(order.item || '').trim() || 'Untitled Item',
@@ -733,8 +749,8 @@ export function summarizeLedger(orders, { taxRatePct = 25, feeSettings } = {}) {
     totals.otherCostCents += r.otherCostCents;
     totals.netProfitCents += r.netProfitCents;
 
-    if (!byChannel[r.channel]) {
-      byChannel[r.channel] = {
+    if (!byChannel[r.channelKey]) {
+      byChannel[r.channelKey] = {
         channel: r.channel,
         label: r.channelLabel,
         orders: 0,
@@ -748,7 +764,7 @@ export function summarizeLedger(orders, { taxRatePct = 25, feeSettings } = {}) {
         netProfitCents: 0,
       };
     }
-    const ch = byChannel[r.channel];
+    const ch = byChannel[r.channelKey];
     ch.orders += 1;
     ch.grossCents += r.status === 'Refunded' ? 0 : r.grossCollectedCents;
     ch.completedGrossCents += r.status === 'Refunded' ? 0 : r.grossCollectedCents;
@@ -871,7 +887,7 @@ export function toAccountantCsv(summary) {
   const lines = [header.join(',')];
   for (const r of summary.rows) {
     lines.push([
-      r.date, r.month, r.channel, r.sku, r.item, r.qty, r.status,
+      r.date, r.month, r.channelName || 'Direct', r.sku, r.item, r.qty, r.status,
       (r.saleCents / 100).toFixed(2),
       (r.shipCollectedCents / 100).toFixed(2),
       (r.grossCollectedCents / 100).toFixed(2),
@@ -915,7 +931,7 @@ export function toScheduleCRunbook(summary) {
     '| Channel | Orders | Gross Revenue | Platform Fees | COGS | Net Profit |',
     '|---|---:|---:|---:|---:|---:|',
     ...summary.byChannel.map(c =>
-      `| ${c.label} | ${c.orders} | ${formatMoney(c.grossCents)} | ${formatMoney(c.feesCents)} | ${formatMoney(c.cogsCents)} | ${formatMoney(c.netProfitCents)} |`
+      `| ${String(c.label).replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' ')} | ${c.orders} | ${formatMoney(c.grossCents)} | ${formatMoney(c.feesCents)} | ${formatMoney(c.cogsCents)} | ${formatMoney(c.netProfitCents)} |`
     ),
     '',
     '## Monthly P&L',

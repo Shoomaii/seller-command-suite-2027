@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseMoneyCents, summarizeLedger, toAccountantCsv, normalizeNamedDate } from '../src/engine.mjs';
+import { parseMoneyCents, summarizeLedger, toAccountantCsv, normalizeNamedDate, reconcile1099k, toScheduleCRunbook } from '../src/engine.mjs';
 import { ingestLedgerCsv } from '../src/imports.mjs';
 
 const ledger = csv => {
@@ -115,4 +115,23 @@ test('an Etsy refund row credits back the fee it returned', () => {
   const summary = summarizeLedger(parsed.orders);
   assert.equal(summary.totals.platformFeeCents, 115 + 195 - 30);
   assert.equal(summary.totals.netProfitCents, 2000 - 280);
+});
+
+test('a platform with no fee table keeps its own name, 1099-K line and export channel', () => {
+  const summary = summarizeLedger(ingestLedgerCsv('Channel,Sale Price,Platform Fee\nMercari,30,\nDepop,20,2\nmercari,10,\nPayPal,3,').orders);
+  const lines = reconcile1099k(summary).channels.map(c => [c.label, c.completedGrossCents]);
+  assert.deepEqual(lines, [
+    ['Mercari (no fee table, 2.9% + $0.30 used)', 4000],
+    ['Depop (fees from the file)', 2000],
+    ['Direct / Stripe / PayPal (2.9% + $0.30)', 300],
+  ]);
+  const csv = toAccountantCsv(summary);
+  assert.deepEqual(csv.trim().split('\n').slice(1).map(l => l.split(',')[2]), ['Mercari', 'Depop', 'mercari', 'PayPal']);
+  const back = summarizeLedger(ingestLedgerCsv(csv).orders);
+  assert.deepEqual(reconcile1099k(back).channels.map(c => c.completedGrossCents), [4000, 2000, 300]);
+});
+
+test('a platform name with a pipe does not break the Schedule C helper table', () => {
+  const md = toScheduleCRunbook(summarizeLedger(ingestLedgerCsv('Channel,Sale Price\n"Fair | Booth 4",10').orders));
+  assert.match(md, /\| Fair \\\| Booth 4 \(no fee table/);
 });
