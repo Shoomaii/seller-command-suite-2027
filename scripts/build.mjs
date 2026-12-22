@@ -164,7 +164,7 @@ function renderHtml({ isPro }) {
 
   <section class="card">
     <h2>2. Sales Ledger and 1099-K Estimate</h2>
-    <p class="muted">Paste your own ledger, or drop an Etsy monthly statement (beta, unverified format), an eBay transaction report, or a Whatnot weekly orders report. On those reports the fees already charged are used instead of the estimates. Your own ledger columns: <code>Date, Channel, SKU, Item, Qty, Sale Price, Shipping Collected, Sales Tax, COGS, Shipping Paid, Ad Spend, Status</code>. Add <code>Platform Fee</code> when you know the exact fee. Money columns are totals for the row.</p>
+    <p class="muted">Paste your own ledger, or drop an Etsy monthly statement (beta, unverified format), an eBay transaction report, or a Whatnot weekly orders report. On those reports the fees already charged are used instead of the estimates. Shopify and Etsy order exports also load, with estimated fees. Save spreadsheets as CSV first. Your own ledger columns: <code>Date, Channel, SKU, Item, Qty, Sale Price, Shipping Collected, Sales Tax, COGS, Shipping Paid, Ad Spend, Status</code>. Add <code>Platform Fee</code> when you know the exact fee. Money columns are totals for the row.</p>
     <div class="btn-row" style="margin-bottom:10px;">
       <input type="file" id="csvFile" accept=".csv,text/csv" style="max-width:280px;"/>
       <button type="button" class="btn" id="btnSample">Load 2027 Sample Orders</button>
@@ -176,7 +176,7 @@ function renderHtml({ isPro }) {
       <button type="button" class="btn ${isPro ? '' : 'btn-upgrade'}" id="btnExportCsv" ${isPro ? 'disabled' : ''}>${isPro ? 'Download Accountant Ledger CSV' : 'Unlock CSV Export ($9)'}</button>
       <button type="button" class="btn ${isPro ? '' : 'btn-upgrade'}" id="btnExportMd" ${isPro ? 'disabled' : ''}>${isPro ? 'Download Schedule C helper (.md)' : 'Unlock Schedule C helper ($9)'}</button>
       <button type="button" class="btn ${isPro ? '' : 'btn-upgrade'}" id="btnSaveProject">${isPro ? 'Save project file' : 'Unlock save ($9)'}</button>
-      ${isPro ? '<label class="btn" style="margin:0;">Load project file<input type="file" id="projectFile" accept="application/json,.json" style="display:none"/></label>' : ''}
+      ${isPro ? '<button type="button" class="btn" id="btnLoadProject">Load project file</button><input type="file" id="projectFile" accept="application/json,.json" hidden/>' : ''}
     </div>
     <div id="batchError" class="alert alert-error hidden" role="alert"></div>
 ${isPro ? '    <div id="storageWarning" class="alert alert-warn hidden" role="status">Browser save failed. Use Save project file before closing.</div>' : ''}
@@ -552,6 +552,8 @@ document.getElementById('btnSaveProject').addEventListener('click', () => {
   persistProject();
   downloadFile('seller-workbench-project.json', JSON.stringify(projectState(), null, 2), 'application/json');
 });
+// A real button keeps the project loader reachable from the keyboard.
+document.getElementById('btnLoadProject').addEventListener('click', () => document.getElementById('projectFile').click());
 document.getElementById('projectFile').addEventListener('change', async e => {
   const file = e.target.files?.[0];
   if (!file) return;

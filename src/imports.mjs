@@ -71,7 +71,7 @@ function readGrid(clean) {
       if (ch === '"' && clean[i + 1] === '"') { field += '"'; i += 1; }
       else if (ch === '"') inQuotes = false;
       else { field += ch; if (ch === '\n') line += 1; }
-    } else if (ch === '"' && field === '') inQuotes = true;
+    } else if (ch === '"' && field.trim() === '') { field = ''; inQuotes = true; }
     else if (ch === ',' || ch === ';') { row.push({ text: field, sep: ch }); field = ''; }
     else if (ch === '\r' || ch === '\n') {
       if (ch === '\r' && clean[i + 1] === '\n') i += 1;
@@ -186,7 +186,8 @@ function parseEtsyStatement(grid) {
       else if (line._type === 'refund') refund += Math.abs(Number.isFinite(amount) ? amount : 0);
       else if (line._type === 'tax' && blob.includes('sales tax')) tax += Math.abs(Number.isFinite(amount) ? amount : 0);
       else if (line._type === 'shipping') label += Math.abs(Number.isFinite(amount) ? amount : 0) + Math.abs(Math.min(0, Number.isFinite(fee) ? fee : 0));
-      if (line._type === 'fee' || line._type === 'marketing' || line._type === 'vat' || line._type === 'sale') {
+      // A refund row's positive Fees & Taxes is the fee Etsy credited back.
+      if (line._type === 'fee' || line._type === 'marketing' || line._type === 'vat' || line._type === 'sale' || line._type === 'refund') {
         if (Number.isFinite(fee)) fees += -fee;
       }
     }
@@ -629,7 +630,20 @@ function parseWhatnotOrders(grid) {
   return { format: 'whatnot_orders', orders, warnings, error: null, formatLabel: 'Whatnot weekly orders report' };
 }
 
+/** A workbook or PDF read as text is binary noise. Say so instead of reporting $0 rows. */
+export function binaryFileError(text) {
+  const head = String(text || '').slice(0, 4096);
+  if (/^%PDF-/.test(head)) return 'This file is a PDF, not a CSV. Download the report as CSV from the marketplace, or copy the rows into a spreadsheet and save it as CSV.';
+  const replacement = (head.match(/\uFFFD/g) || []).length;
+  if (/^PK\u0003\u0004/.test(head) || head.includes('\u0000') || replacement > 8) {
+    return 'This file is a spreadsheet workbook (such as .xlsx or .numbers), not a CSV. In Excel, Numbers or Google Sheets, save or download it as CSV, then load that file.';
+  }
+  return null;
+}
+
 export function ingestLedgerCsv(text) {
+  const binary = binaryFileError(text);
+  if (binary) return { format: null, orders: [], warnings: [], error: binary, columnWarnings: [] };
   const grid = readGrid(String(text || '').replace(/^\uFEFF/, ''));
   if (grid.unclosedQuote) {
     return { format: null, orders: [], warnings: [], error: 'CSV format error: detected an unclosed double-quote (").', columnWarnings: [] };
