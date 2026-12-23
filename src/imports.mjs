@@ -671,5 +671,5 @@ export function ingestLedgerCsv(text) {
     };
   }
   const generic = parseCsvWithMeta(text);
-  return { ...generic, format: 'generic', formatLabel: 'Sales ledger', error: null };
+  return { ...generic, format: 'generic', formatLabel: 'Sales ledger', error: generic.error ?? null };
 }

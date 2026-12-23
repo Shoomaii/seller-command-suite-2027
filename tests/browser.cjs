@@ -133,6 +133,18 @@ async function check(browser, dir) {
   assert.match(await p.locator(rows).first().innerText(), /Shopify.*\$45\.00.*\$1\.70/s);
   assert.match(await p.innerText('#batchWarn'), /Shopify orders export/);
 
+  const header = 'Name,Financial Status,Subtotal,Lineitem name,Channel';
+  const paidOrder = '#42,paid,40,Hat,Shopify';
+  await p.fill('#csvInput', [header, '#42,,,Scarf,', paidOrder, '#43,pending,50,Coat,Shopify'].join('\n'));
+  await p.click('#btnRun');
+  assert.match(await p.innerText('#batchWarn'), /uncollected/);
+  assert.equal((await download(p, '#btnExportCsv')).trim().split('\n').length, 2);
+  await p.fill('#csvInput', [header, paidOrder, '#43,partially_refunded,50,Coat,Shopify'].join('\n'));
+  await p.click('#btnRun');
+  assert.match(await p.innerText('#batchError'), /Shopify line 3/);
+  assert.ok(await p.isHidden('#resultsArea'));
+  for (const id of ['#btnExportCsv', '#btnExportMd']) assert.ok(await p.isDisabled(id));
+
   const free = await fresh(320);
   await free.goto(fileUrl('public/index.html'));
   await free.fill('#sPrice', '10');

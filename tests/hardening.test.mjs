@@ -135,3 +135,41 @@ test('a platform name with a pipe does not break the Schedule C helper table', (
   const md = toScheduleCRunbook(summarizeLedger(ingestLedgerCsv('Channel,Sale Price\n"Fair | Booth 4",10').orders));
   assert.match(md, /\| Fair \\\| Booth 4 \(no fee table/);
 });
+
+const shopHeader = 'Name,Financial Status,Created at,Subtotal,Shipping,Taxes,Lineitem name,Refunded Amount,Channel,COGS';
+const sale = '#42,paid,2027-01-01,40,5,3.20,Hat,0,Shopify,10';
+const extra = '#42,,,,,,Scarf,,,';
+
+test('Shopify line items never add a second payment when Channel is present or rows are sorted', () => {
+  for (const lines of [[sale, extra], [extra, sale]]) {
+    const { summary } = ledger([shopHeader, ...lines].join('\n'));
+    assert.equal(summary.totals.orderCount, 1);
+    assert.equal(summary.totals.netProfitCents, 4500 - 170 - 1000);
+    assert.deepEqual(ledger(toAccountantCsv(summary)).summary.totals, summary.totals);
+  }
+});
+
+test('Shopify uncollected orders do not inflate payments, expenses or fee estimates', () => {
+  for (const state of ['authorized', 'pending', 'expired', 'voided', 'unpaid']) {
+    const pending = sale.replace('#42,paid', '#43,' + state);
+    const { parsed, summary } = ledger([shopHeader, sale, pending].join('\n'));
+    assert.equal(summary.totals.orderCount, 1, state);
+    assert.equal(summary.totals.netProfitCents, 3330);
+    assert.match(parsed.columnWarnings.join(' '), /uncollected/i);
+    assert.match(ingestLedgerCsv(shopHeader + '\n' + pending).error, /uncollected/i);
+  }
+});
+
+test('Shopify ambiguous partial payments, extra costs and duplicate totals require reconciliation', () => {
+  for (const lines of [[sale.replace('paid', 'partially_paid')], [sale.replace('paid', 'partially_refunded')],
+    [sale.replace('Hat,0', 'Hat,5')], [sale, extra + '8'], [sale, sale], [extra], [sale.replace('paid', '')]]) {
+    const parsed = ingestLedgerCsv([shopHeader, ...lines].join('\n'));
+    assert.match(parsed.error, /Shopify.*line [23]/);
+    assert.equal(parsed.orders.length, 0);
+  }
+});
+
+test('manual ledgers with repeated names still keep independent transactions', () => {
+  const {summary} = ledger('Name,Channel,Sale Price\nBuyer,Shopify,40\nBuyer,Shopify,30');
+  assert.equal(summary.totals.orderCount, 2);
+});

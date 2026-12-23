@@ -531,9 +531,11 @@ export function parseCsvWithMeta(text) {
   }
   // Store exports carry no Channel column, but the layout says which store they came from.
   const hasHeader = key => headers.includes(key);
+  const shopifyLayout = hasHeader('lineitem_name')
+    || (hasHeader('financial_status') && hasHeader('name') && hasHeader('subtotal'));
   let defaultChannel = '';
   if (!headerFor('channel')) {
-    if (hasHeader('lineitem_name') || (hasHeader('financial_status') && hasHeader('name') && hasHeader('subtotal'))) defaultChannel = 'Shopify';
+    if (shopifyLayout) defaultChannel = 'Shopify';
     else if (hasHeader('sale_date') && (hasHeader('order_value') || hasHeader('item_total'))) defaultChannel = 'Etsy';
   }
   if (defaultChannel) {
@@ -543,9 +545,7 @@ export function parseCsvWithMeta(text) {
   }
 
   // Shopify writes one row per line item. Rows after the first repeat the order Name with blank order totals.
-  const shopifyOrders = defaultChannel === 'Shopify' && hasHeader('name') && saleCol;
-  const seenOrderNames = new Set();
-  let foldedLines = 0;
+  const shopifyOrders = shopifyLayout && hasHeader('name') && hasHeader('subtotal');
   const orders = rows.slice(1).map((cols, idx) => {
     const map = {};
     headers.forEach((h, idx) => {
@@ -555,8 +555,8 @@ export function parseCsvWithMeta(text) {
     return {
       rowNumber: idx + 2,
       date: pick(map, KEYS.date),
-      channel: pick(map, KEYS.channel) || defaultChannel,
-      ...(shopifyOrders ? { orderName: map.name } : {}),
+      channel: pick(map, KEYS.channel) || (shopifyOrders ? 'Shopify' : defaultChannel),
+      ...(shopifyOrders ? { orderName: map.name, financial: map.financial_status, refund: map.refunded_amount } : {}),
       sku: pick(map, KEYS.sku),
       item: pick(map, KEYS.item),
       qty: pick(map, KEYS.qty) || '1',
@@ -574,17 +574,54 @@ export function parseCsvWithMeta(text) {
     };
   });
   if (shopifyOrders) {
+    // Identify the payment by its totals even after the seller sorts the lines.
+    const payments = new Set();
     const kept = [];
+    let foldedLines = 0;
+    let uncollected = 0;
+    const stop = (o, reason) => ({
+      orders: [], delimiter: delim, unclosedQuote, columnWarnings,
+      error: `Shopify line ${o.rowNumber}: ${reason}`,
+    });
     for (const o of orders) {
-      const name = String(o.orderName || '').trim();
-      const repeat = name && seenOrderNames.has(name);
-      if (name) seenOrderNames.add(name);
-      delete o.orderName;
-      if (repeat && o.salePrice === '' && o.shippingCollected === '') { foldedLines += 1; continue; }
-      kept.push(o);
+      if (!o.orderName || o.salePrice === '') continue;
+      if (payments.has(o.orderName)) return stop(o, 'Repeated order totals. Keep one total per order.');
+      payments.add(o.orderName);
     }
-    orders.splice(0, orders.length, ...kept);
-    if (foldedLines) columnWarnings.push(`${foldedLines} extra line-item row${foldedLines === 1 ? ' was' : 's were'} folded into ${foldedLines === 1 ? 'its' : 'their'} Shopify order, because the order totals are on the first row.`);
+    for (const o of orders) {
+      const { orderName, financial, refund, ...order } = o;
+      const state = String(financial || order.status).toLowerCase().replace(/[ -]+/g, '_');
+      if (order.salePrice === '') {
+        if (!payments.has(orderName)) return stop(o, 'Missing order subtotal. Include the order totals row.');
+        const amounts = [order.shippingCollected, order.salesTax, order.cogs, order.shippingPaid,
+          order.adSpend, order.otherCosts, order.customFeeOverride, order.linkedRefund, refund];
+        if (amounts.some(v => parseMoneyCents(v) !== 0)) {
+          return stop(o, 'Extra line item carries amounts. Consolidate costs and totals on the order row.');
+        }
+        foldedLines++;
+        continue;
+      }
+      if (state.startsWith('partial') || (state !== 'refunded' && parseMoneyCents(refund) !== 0)) {
+        return stop(o, 'Partial payment or refund. Reconcile the collected amount, tax and fees in a manual ledger before importing.');
+      }
+      if (['unpaid', 'pending', 'authorized', 'expired', 'voided'].includes(state)) {
+        uncollected++;
+        continue;
+      }
+      if (hasHeader('financial_status') && !['paid', 'refunded'].includes(state)) {
+        return stop(o, 'Confirm the financial status before counting this order as a payment.');
+      }
+      if (financial) order.status = financial;
+      kept.push(order);
+    }
+    if (uncollected) {
+      const note = `${uncollected} uncollected Shopify order${uncollected === 1 ? '' : 's'} excluded, including any costs. Check payment status and record incurred costs separately.`;
+      if (!kept.length) return { orders: [], delimiter: delim, unclosedQuote, columnWarnings, error: note };
+      columnWarnings.push(note);
+    }
+    orders.length = 0;
+    for (const o of kept) orders.push(o);
+    if (foldedLines) columnWarnings.push(`${foldedLines} extra line-item row${foldedLines === 1 ? ' was' : 's were'} folded into ${foldedLines === 1 ? 'its' : 'their'} Shopify order using the order totals.`);
   }
   // dd/mm/yyyy vs mm/dd/yyyy is decided once per file, then dates are rewritten as YYYY-MM-DD.
   const dateOrder = detectSlashDateOrder(orders.map(o => o.date));
